@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Test and analysis tools
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+*~
+
+# Local Home Assistant configuration and secrets
+config/
+.storage/
+home-assistant.log*
+home-assistant_v2.db*
+secrets.yaml
+.env
+.env.*
+!.env.example
