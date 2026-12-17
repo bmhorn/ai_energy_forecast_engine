@@ -1,7 +1,8 @@
 """Tests of setup, sensors, energy platform, services and diagnostics."""
 
-from datetime import timedelta
-from unittest.mock import patch
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -10,6 +11,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.ai_energy_forecast_engine.const import (
+    CARD_URL,
     CONF_PV_ENTITY,
     CONF_WEATHER_ENTITY,
     DOMAIN,
@@ -25,6 +27,8 @@ from custom_components.ai_energy_forecast_engine.model import predict
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_integration
+from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import (
     METRIC_SYSTEM,
     US_CUSTOMARY_SYSTEM,
@@ -124,8 +128,52 @@ async def test_accuracy_after_a_day(
 
     state = _state(hass, config_entry, "pv_error_yesterday")
     assert float(state.state) == coordinator.data.accuracy["pv"]["mae_wh"]
+    assert state.attributes["history"] == [coordinator.data.accuracy["pv"]]
     state = _state(hass, config_entry, "pv_error_yesterday_percent")
     assert float(state.state) == coordinator.data.accuracy["pv"]["wape_percent"]
+
+
+async def test_accuracy_history_from_stored_forecasts(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, config_entry: MockConfigEntry
+) -> None:
+    """Days with a stored day-ahead forecast are evaluated at once."""
+    freezer.move_to(NOW)
+    await _setup(hass, config_entry)
+    coordinator = config_entry.runtime_data
+    tomorrow = coordinator.stored["day_ahead"]["2026-06-16"]
+    # Pretend the same forecast was issued for the last four days.
+    for day in ("2026-06-11", "2026-06-12", "2026-06-13", "2026-06-14"):
+        shift = timedelta(days=(date(2026, 6, 16) - date.fromisoformat(day)).days)
+        coordinator.stored["day_ahead"][day] = {
+            target: {
+                (datetime.fromisoformat(hour) - shift).isoformat(): value
+                for hour, value in values.items()
+            }
+            for target, values in tomorrow.items()
+        }
+    # A day already found to lack measurements is not evaluated again.
+    coordinator.stored["accuracy"]["pv"]["2026-06-11"] = None
+    await coordinator.async_refresh()
+
+    history = coordinator.data.accuracy_history["pv"]
+    assert [r["date"] for r in history] == ["2026-06-12", "2026-06-13", "2026-06-14"]
+    assert coordinator.data.accuracy["pv"] == history[-1]
+    state = _state(hass, config_entry, "pv_error_yesterday")
+    assert state.attributes["history"] == history
+    # Evaluated days are kept, not recomputed.
+    with patch.object(coordinator, "_async_target_history", side_effect=AssertionError):
+        await coordinator.async_refresh()
+    assert coordinator.data.accuracy_history["pv"] == history
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, config_entry)
+    assert diagnostics["accuracy_days"] == {"pv": 3, "consumption": 4}
+
+    # A month later all of them are dropped.
+    freezer.tick(timedelta(days=40))
+    coordinator.stored["day_ahead"].clear()
+    await coordinator.async_refresh()
+    assert coordinator.data.accuracy_history["pv"] == []
+    assert coordinator.stored["accuracy"]["pv"] == {}
 
 
 async def test_retrain_service(
@@ -241,3 +289,25 @@ async def test_no_history_marks_sensors_unavailable(
     states = hass.states.async_all("sensor")
     assert states
     assert all(state.state == "unavailable" for state in states)
+
+
+async def test_dashboard_card_is_served(hass: HomeAssistant) -> None:
+    """With the frontend loaded, the card is served and loaded in browsers."""
+    hass.config.components.add("frontend")
+    hass.http = Mock(async_register_static_paths=AsyncMock())
+    with patch(
+        "homeassistant.components.frontend.add_extra_js_url"
+    ) as add_extra_js_url:
+        assert await async_setup_component(hass, DOMAIN, {})
+
+    (config,) = hass.http.async_register_static_paths.call_args.args[0]
+    assert config.url_path == CARD_URL
+    assert await hass.async_add_executor_job(Path(config.path).is_file)
+    version = (await async_get_integration(hass, DOMAIN)).version
+    add_extra_js_url.assert_called_once_with(hass, f"{CARD_URL}?v={version}")
+
+
+async def test_dashboard_card_needs_frontend(hass: HomeAssistant) -> None:
+    hass.http = Mock(async_register_static_paths=AsyncMock())
+    assert await async_setup_component(hass, DOMAIN, {})
+    hass.http.async_register_static_paths.assert_not_called()

@@ -32,6 +32,7 @@ from .coordinator import (
 
 ATTR_FORECAST = "forecast"
 ATTR_ACTUAL = "actual"
+ATTR_HISTORY = "history"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -95,6 +96,7 @@ def _accuracy_attributes(
 ) -> dict[str, Any]:
     return {
         **(data.accuracy.get(target) or {}),
+        ATTR_HISTORY: data.accuracy_history.get(target, []),
         "trained_at": data.trained_at.isoformat() if data.trained_at else None,
         **{f"training_{k}": v for k, v in data.metrics.get(target, {}).items()},
     }
@@ -167,7 +169,7 @@ class ForecastSensor(CoordinatorEntity[ForecastCoordinator], SensorEntity):
 
     entity_description: ForecastSensorDescription
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset({ATTR_FORECAST, ATTR_ACTUAL})
+    _unrecorded_attributes = frozenset({ATTR_FORECAST, ATTR_ACTUAL, ATTR_HISTORY})
 
     def __init__(
         self,

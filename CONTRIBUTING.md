@@ -46,6 +46,7 @@ custom_components/ai_energy_forecast_engine/
 ├── energy.py          # Anbindung an das Energie-Dashboard
 ├── open_meteo.py      # Wetterhistorie und -vorhersage von Open-Meteo
 ├── diagnostics.py     # Diagnosedaten
+├── card/              # Dashboard-Karte (JavaScript ohne Abhängigkeiten)
 ├── brand/             # Integrations-Icon
 └── translations/      # en, de
 assets/icon.svg        # Vorlage des Icons

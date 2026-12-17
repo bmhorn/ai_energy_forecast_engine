@@ -32,9 +32,14 @@ DAY_AHEAD_KEEP_DAYS = 31
 
 STORAGE_VERSION = 1
 # 1.2: accuracy entries gained "wape_percent"; models record their config.
-STORAGE_MINOR_VERSION = 2
+# 1.3: accuracy keeps one entry per evaluated day.
+STORAGE_MINOR_VERSION = 3
 
 SERVICE_RETRAIN = "retrain"
+
+# Dashboard card shipped with the integration (card/ folder).
+CARD_FILE = "ai-energy-forecast-card.js"
+CARD_URL = f"/{DOMAIN}/{CARD_FILE}"
 
 TARGET_PV = "pv"
 TARGET_CONSUMPTION = "consumption"

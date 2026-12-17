@@ -92,6 +92,8 @@ class ForecastData:
     weather_available: bool = False
     weather_source: str | None = None
     actual: dict[str, dict[datetime, float]] = field(default_factory=dict)
+    # Evaluated day-ahead forecasts of the last days, oldest first.
+    accuracy_history: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     hourly: dict[str, dict[datetime, float]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -192,9 +194,11 @@ class ForecastStore(Store[dict[str, Any]]):
         if old_major_version > STORAGE_VERSION:
             raise NotImplementedError
         data = dict(old_data)
-        if old_minor_version < 2:
-            # 0.1 accuracy entries lack the percentage error; recompute them.
-            # Models lack "trained_config" and are retrained automatically.
+        if old_minor_version < 3:
+            # Up to 0.4, "accuracy" held only yesterday's result per target;
+            # it now holds one result per day and is rebuilt from the stored
+            # day-ahead forecasts. Before 0.2, models also lack
+            # "trained_config" and are retrained automatically.
             data.pop("accuracy", None)
         return data
 
@@ -421,9 +425,14 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             )
             for target, entity_id in self.targets.items()
         }
-        accuracy = {
+        accuracy_history = {
             target: await self._async_accuracy(target, entity_id, today)
             for target, entity_id in self.targets.items()
+        }
+        yesterday = (today - timedelta(days=1)).isoformat()
+        accuracy = {
+            target: next((r for r in history if r["date"] == yesterday), None)
+            for target, history in accuracy_history.items()
         }
         self.store.async_delay_save(lambda: self.stored, 10)
 
@@ -437,6 +446,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             },
             metrics={t: self.stored["metrics"].get(t, {}) for t in self.targets},
             accuracy=accuracy,
+            accuracy_history=accuracy_history,
             actual=actual,
             trained_at=dt_util.parse_datetime(trained_at) if trained_at else None,
             weather_available=bool(forecast_weather),
@@ -831,36 +841,62 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
 
     async def _async_accuracy(
         self, target: str, entity_id: str, today: date
-    ) -> dict[str, Any] | None:
-        """Compare yesterday's day-ahead forecast with the measured energy."""
+    ) -> list[dict[str, Any]]:
+        """Compare the day-ahead forecasts of past days with the measured energy.
+
+        Every day with a stored day-ahead forecast is evaluated once, so the
+        history is complete right after an update as well. Returns the
+        evaluations of the kept days, oldest first.
+        """
+        evaluated: dict[str, dict[str, Any] | None] = self.stored[
+            "accuracy"
+        ].setdefault(target, {})
         yesterday = (today - timedelta(days=1)).isoformat()
-        cached = self.stored["accuracy"].get(target)
-        if cached and cached.get("date") == yesterday:
-            return cached
-        forecast = self.stored["day_ahead"].get(yesterday, {}).get(target)
-        if not forecast:
-            return None
+        pending = sorted(
+            day
+            for day, forecasts in self.stored["day_ahead"].items()
+            if day <= yesterday and forecasts.get(target) and day not in evaluated
+        )
+        if pending:
+            start, _ = local_day_bounds(date.fromisoformat(pending[0]))
+            _, end = local_day_bounds(today - timedelta(days=1))
+            actual = await self._async_target_history(target, entity_id, start, end)
+            for day in pending:
+                result = _evaluate_day(
+                    day, self.stored["day_ahead"][day][target], actual
+                )
+                if result is None and day == yesterday:
+                    # Statistics of the last hour are compiled a few minutes
+                    # late; try again with the next update.
+                    continue
+                # Older days without complete measurements stay unevaluated.
+                evaluated[day] = result
 
-        start, end = local_day_bounds(today - timedelta(days=1))
-        actual = await self._async_target_history(target, entity_id, start, end)
-        hours = [h for h in hours_between(start, end) if h.isoformat() in forecast]
-        if not hours or any(h not in actual for h in hours):
-            # Statistics of the last hour are compiled a few minutes late.
-            return None
+        cutoff = (today - timedelta(days=DAY_AHEAD_KEEP_DAYS)).isoformat()
+        for day in [day for day in evaluated if day < cutoff]:
+            del evaluated[day]
+        return [result for _, result in sorted(evaluated.items()) if result]
 
-        predicted = [forecast[h.isoformat()] for h in hours]
-        measured = [actual[h] for h in hours]
-        result = {
-            "date": yesterday,
-            "mae_wh": round(mean_absolute_error(predicted, measured) or 0.0, 1),
-            "wape_percent": _round_or_none(
-                weighted_absolute_percentage_error(predicted, measured)
-            ),
-            "forecast_kwh": round(sum(predicted) / 1000, 3),
-            "actual_kwh": round(sum(measured) / 1000, 3),
-        }
-        self.stored["accuracy"][target] = result
-        return result
+
+def _evaluate_day(
+    day: str, forecast: dict[str, float], actual: dict[datetime, float]
+) -> dict[str, Any] | None:
+    """Return the errors of one day's forecast, None without complete data."""
+    start, end = local_day_bounds(date.fromisoformat(day))
+    hours = [h for h in hours_between(start, end) if h.isoformat() in forecast]
+    if not hours or any(h not in actual for h in hours):
+        return None
+    predicted = [forecast[h.isoformat()] for h in hours]
+    measured = [actual[h] for h in hours]
+    return {
+        "date": day,
+        "mae_wh": round(mean_absolute_error(predicted, measured) or 0.0, 1),
+        "wape_percent": _round_or_none(
+            weighted_absolute_percentage_error(predicted, measured)
+        ),
+        "forecast_kwh": round(sum(predicted) / 1000, 3),
+        "actual_kwh": round(sum(measured) / 1000, 3),
+    }
 
 
 def _round_or_none(value: float | None) -> float | None:

@@ -215,12 +215,12 @@ async def test_storage_migration_from_0_1(
     coordinator = entry.runtime_data
     # The old accuracy cache is gone, and the model was retrained because it
     # does not record the configuration it was trained with.
-    assert "pv" not in coordinator.stored["accuracy"]
+    assert not coordinator.stored["accuracy"].get("pv")
     assert coordinator.stored["trained_at"] != old_trained
     assert coordinator.stored["trained_config"] == coordinator.training_config
 
     await hass.config_entries.async_unload(entry.entry_id)
-    assert hass_storage[f"{DOMAIN}.{entry.entry_id}"]["minor_version"] == 2
+    assert hass_storage[f"{DOMAIN}.{entry.entry_id}"]["minor_version"] == 3
 
 
 async def test_pv_limit_entity(

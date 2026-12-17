@@ -1,6 +1,7 @@
 {
   "domain": "ai_energy_forecast_engine",
   "name": "AI Energy Forecast Engine",
+  "after_dependencies": ["frontend", "http"],
   "categories": ["energy.solar_batteries", "energy.meters_monitoring"],
   "codeowners": ["@bmhorn"],
   "config_flow": true,

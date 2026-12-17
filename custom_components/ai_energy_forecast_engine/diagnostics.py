@@ -31,7 +31,12 @@ async def async_get_config_entry_diagnostics(
             if model
         },
         "training_metrics": stored.get("metrics"),
-        "accuracy": stored.get("accuracy"),
+        "accuracy": data.accuracy if data else None,
+        "accuracy_days": {
+            target: len(history) for target, history in data.accuracy_history.items()
+        }
+        if data
+        else None,
         "weather_log_hours": len(stored.get("weather", {})),
         "weather_forecast_available": data.weather_available if data else None,
         "weather_source": data.weather_source if data else None,

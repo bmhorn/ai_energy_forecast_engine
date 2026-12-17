@@ -30,7 +30,9 @@ Neigung oder Modulleistung.
 - **Energie-Dashboard:** Die PV-Prognose lässt sich dort direkt als
   Solarprognose einbinden.
 - **Erfolgskontrolle:** Sensoren zeigen, wie genau die Prognose für gestern
-  war.
+  war, mit Verlauf der letzten 31 Tage.
+- **Dashboard-Karte:** Eine mitgelieferte Karte zeigt die Stundenprognose
+  neben den Messwerten und wie gut die Prognose der letzten Tage war.
 - **Optionale Verfeinerungen:** PV-Leistungsgrenze (fest oder dynamisch),
   Herausrechnen von Großverbrauchern wie Wallbox oder Wärmepumpe sowie
   Feiertage über die Workday-Integration.
@@ -166,6 +168,56 @@ model: ridge
 Das Attribut `model` zeigt, welches Modell gerade aktiv ist: `profile` für die
 Baseline, `ridge` für die Regression (siehe [Funktionsweise](#funktionsweise)).
 
+*Prognosefehler gestern* liefert im Attribut `history` die Auswertung der
+Vortagesprognosen der letzten 31 Tage, ältester Tag zuerst. Auch dieses
+Attribut wird nicht in der Datenbank gespeichert. Tage ohne vollständige
+Messwerte fehlen darin:
+
+```yaml
+history:
+  - date: "2026-12-15"
+    mae_wh: 112.4
+    wape_percent: 14.2
+    forecast_kwh: 9.8
+    actual_kwh: 10.4
+```
+
+### Dashboard-Karte
+
+Die Integration bringt eine eigene Karte mit. Sie ist nach dem Neustart
+sofort verfügbar, eine zusätzliche Installation ist nicht nötig. Im Dashboard
+unter *Karte hinzufügen* nach **AI Energy Forecast** suchen oder per YAML
+einfügen:
+
+```yaml
+type: custom:ai-energy-forecast-card
+target: pv            # oder consumption
+```
+
+Die Karte zeigt:
+
+- **Kennzahlen:** Prognose für heute, bisher gemessene Energie im Vergleich
+  zur Prognose für dieselben Stunden, Rest des Tages und morgen.
+- **Stundenwerte:** die Prognose für heute und morgen als Linie, die
+  gemessenen Stunden von heute als Balken. Beim Darüberfahren erscheinen die
+  genauen Werte.
+- **Genauigkeit:** den Fehler der Vortagesprognose für jeden Tag (siehe
+  *Prognosefehler gestern (Prozent)*) und den Mittelwert über den Zeitraum.
+- **Modell und Training:** das aktive Modell und den Zeitpunkt des letzten
+  Trainings.
+
+| Option | Standard | Beschreibung |
+| --- | --- | --- |
+| `target` | `pv` | `pv` oder `consumption`. |
+| `device_id` | | Nur bei mehreren Einträgen der Integration: das Gerät des gewünschten Eintrags. |
+| `title` | *PV-Prognose* bzw. *Verbrauchsprognose* | Eigener Titel. |
+| `days` | `30` | Tage im Genauigkeitsdiagramm (7 bis 31). |
+
+Die Karte findet ihre Sensoren selbst, auch wenn du die Entitäten umbenannt
+hast. Nach einem Update der Integration lädt der Browser die neue Version
+automatisch. Zeigt er trotzdem die alte Karte, hilft ein Neuladen der Seite
+ohne Cache.
+
 ### Energie-Dashboard
 
 Unter *Einstellungen → Dashboards → Energie* bei der Solarproduktion
@@ -208,7 +260,9 @@ an deine Installation anpassen:
 4. **Aktualisierung:** Die Prognose wird stündlich erneuert, das Training
    läuft einmal täglich im Hintergrund.
 5. **Erfolgskontrolle:** Die am Vortag erstellte Prognose wird am nächsten Tag
-   mit den Messwerten verglichen.
+   mit den Messwerten verglichen. Die Integration hebt die Vortagesprognosen
+   31 Tage lang auf. Deshalb ist der Verlauf auch nach einem Update sofort
+   gefüllt.
 
 Details zum Training (Modelltyp, Trainings- und Validierungsfehler) liefert
 *Diagnose herunterladen* auf der Seite der Integration. Standort und Rohdaten

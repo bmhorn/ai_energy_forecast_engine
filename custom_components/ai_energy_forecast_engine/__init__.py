@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
-from .const import DOMAIN, SERVICE_RETRAIN, TARGET_CONSUMPTION, TARGET_PV
+from .const import (
+    CARD_FILE,
+    CARD_URL,
+    DOMAIN,
+    SERVICE_RETRAIN,
+    TARGET_CONSUMPTION,
+    TARGET_PV,
+)
 from .coordinator import (
     ForecastConfigEntry,
     ForecastCoordinator,
@@ -29,7 +41,29 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 await entry.runtime_data.async_retrain()
 
     hass.services.async_register(DOMAIN, SERVICE_RETRAIN, _async_retrain)
+    await _async_register_card(hass)
     return True
+
+
+async def _async_register_card(hass: HomeAssistant) -> None:
+    """Serve the dashboard card and load it in every browser.
+
+    The version in the URL makes browsers fetch the card again after an
+    update instead of using a cached copy.
+    """
+    if "frontend" not in hass.config.components:
+        return
+    integration = await async_get_integration(hass, DOMAIN)
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                CARD_URL,
+                str(Path(__file__).parent / "card" / CARD_FILE),
+                cache_headers=False,
+            )
+        ]
+    )
+    frontend.add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ForecastConfigEntry) -> bool:
