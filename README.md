@@ -148,10 +148,16 @@ rsvg-convert -w 512 -h 512 assets/icon.svg -o $B/icon@2x.png
 
 Nach erfolgreicher Validierung:
 
-1. Die Version im Manifest prüfen (aktuell `0.1.0`).
-2. Auf GitHub ein Release mit passendem Tag, zum Beispiel `v0.1.0`, erstellen.
-   Ein ZIP-Anhang ist bei dieser Struktur nicht notwendig. HACS kann auch den
-   Standardbranch verwenden; Releases sind für nachvollziehbare Versionen empfohlen.
+1. Release erstellen, auf `main` mit sauberem Arbeitsverzeichnis:
+   ```bash
+   python scripts/release.py patch --push   # oder minor, major, current, X.Y.Z
+   ```
+   Das Skript erhöht die Version in `manifest.json`, committet `Release vX.Y.Z`,
+   setzt den Tag `vX.Y.Z` und pusht beides. Der Tag-Push startet den Workflow
+   `.github/workflows/release.yaml`. Er prüft, ob Tag und Manifest-Version
+   übereinstimmen, und erstellt das GitHub-Release mit generierten Release Notes.
+   Ohne `--push` passiert alles nur lokal. Ein ZIP-Anhang ist bei dieser
+   Struktur nicht notwendig.
 3. Das öffentliche Repository in HACS als benutzerdefiniertes Repository
    der Kategorie **Integration** hinzufügen und herunterladen.
 4. Home Assistant neu starten und die Integration unter
