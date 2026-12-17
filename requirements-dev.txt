@@ -1,0 +1,6 @@
+# Lokale Entwicklungswerkzeuge; keine Laufzeitabhängigkeiten der Integration.
+# Die Home-Assistant-Version ergibt sich aus pytest-homeassistant-custom-component
+# (0.13.375 -> homeassistant==2026.10.4). Beide nur gemeinsam aktualisieren.
+homeassistant==2026.10.4
+pytest-homeassistant-custom-component==0.13.375
+ruff>=0.11,<1

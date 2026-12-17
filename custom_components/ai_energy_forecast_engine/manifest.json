@@ -1,11 +1,13 @@
 {
   "domain": "ai_energy_forecast_engine",
   "name": "AI Energy Forecast Engine",
-  "codeowners": ["@YOUR_GITHUB_USERNAME"],
-  "config_flow": false,
-  "documentation": "https://github.com/YOUR_GITHUB_USERNAME/ai_energy_forecast_engine",
+  "codeowners": ["@bmhorn"],
+  "config_flow": true,
+  "dependencies": ["recorder"],
+  "documentation": "https://github.com/bmhorn/ai_energy_forecast_engine",
   "integration_type": "service",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/YOUR_GITHUB_USERNAME/ai_energy_forecast_engine/issues",
-  "version": "0.0.0"
+  "issue_tracker": "https://github.com/bmhorn/ai_energy_forecast_engine/issues",
+  "requirements": [],
+  "version": "0.1.0"
 }

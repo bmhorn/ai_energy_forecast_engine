@@ -1,0 +1,89 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "AI Energy Forecast Engine",
+        "description": "Wähle mindestens einen Energiesensor. Die Prognose lernt aus den Langzeitstatistiken der letzten 60 Tage.",
+        "data": {
+          "pv_entity": "PV-Energiesensor",
+          "consumption_entity": "Verbrauchs-Energiesensor",
+          "weather_entity": "Wetter-Entität"
+        },
+        "data_description": {
+          "pv_entity": "Zählender Energiesensor (kWh) der PV-Erzeugung, z. B. aus dem Wechselrichter.",
+          "consumption_entity": "Zählender Energiesensor (kWh) des Hausverbrauchs.",
+          "weather_entity": "Wetter-Entität mit stündlicher Vorhersage. Verbessert die Prognose deutlich."
+        }
+      }
+    },
+    "error": {
+      "no_target": "Bitte mindestens einen PV- oder Verbrauchssensor wählen."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "AI Energy Forecast Engine",
+        "data": {
+          "pv_entity": "PV-Energiesensor",
+          "consumption_entity": "Verbrauchs-Energiesensor",
+          "weather_entity": "Wetter-Entität"
+        },
+        "data_description": {
+          "pv_entity": "Zählender Energiesensor (kWh) der PV-Erzeugung, z. B. aus dem Wechselrichter.",
+          "consumption_entity": "Zählender Energiesensor (kWh) des Hausverbrauchs.",
+          "weather_entity": "Wetter-Entität mit stündlicher Vorhersage. Verbessert die Prognose deutlich."
+        }
+      }
+    },
+    "error": {
+      "no_target": "Bitte mindestens einen PV- oder Verbrauchssensor wählen."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "pv_today": {
+        "name": "PV Prognose heute"
+      },
+      "pv_remaining_today": {
+        "name": "PV Prognose Rest heute"
+      },
+      "pv_tomorrow": {
+        "name": "PV Prognose morgen"
+      },
+      "pv_current_hour": {
+        "name": "PV Prognose aktuelle Stunde"
+      },
+      "pv_next_hour": {
+        "name": "PV Prognose nächste Stunde"
+      },
+      "pv_error_yesterday": {
+        "name": "PV Prognosefehler gestern"
+      },
+      "consumption_today": {
+        "name": "Verbrauch Prognose heute"
+      },
+      "consumption_remaining_today": {
+        "name": "Verbrauch Prognose Rest heute"
+      },
+      "consumption_tomorrow": {
+        "name": "Verbrauch Prognose morgen"
+      },
+      "consumption_current_hour": {
+        "name": "Verbrauch Prognose aktuelle Stunde"
+      },
+      "consumption_next_hour": {
+        "name": "Verbrauch Prognose nächste Stunde"
+      },
+      "consumption_error_yesterday": {
+        "name": "Verbrauch Prognosefehler gestern"
+      }
+    }
+  },
+  "services": {
+    "retrain": {
+      "name": "Modelle neu trainieren",
+      "description": "Trainiert die Prognosemodelle aller Einträge sofort neu, statt auf das tägliche Training zu warten."
+    }
+  }
+}

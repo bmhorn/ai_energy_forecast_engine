@@ -1,0 +1,34 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+  "ASYNC", # async pitfalls (blocking calls in the event loop)
+  "B",     # bugbear
+  "C4",    # comprehensions
+  "D",     # docstrings
+  "E", "F", "W",
+  "I",     # import order
+  "PL",    # pylint subset
+  "RUF",
+  "SIM",
+  "UP",    # modern syntax
+]
+ignore = [
+  "D202", "D203", "D213",
+  "E501",    # formatter handles line length
+  "PLR0911", "PLR0913", "PLR2004",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "PLR"]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["homeassistant"]
+combine-as-imports = true

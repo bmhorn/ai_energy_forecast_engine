@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- AI Energy Forecast Engine: sun (PV), measured curve, dashed forecast, abstract light bulb (AI idea) -->
+  <defs>
+    <linearGradient id="sun" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD54F"/>
+      <stop offset="1" stop-color="#FF9800"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(196 170)">
+    <g stroke="#FFA000" stroke-width="24" stroke-linecap="round">
+      <line x1="0" y1="-152" x2="0" y2="-120"/>
+      <line x1="107" y1="-107" x2="85" y2="-85"/>
+      <line x1="152" y1="0" x2="120" y2="0"/>
+      <line x1="-107" y1="-107" x2="-85" y2="-85"/>
+      <line x1="-152" y1="0" x2="-120" y2="0"/>
+      <line x1="-107" y1="107" x2="-85" y2="85"/>
+    </g>
+    <circle r="94" fill="url(#sun)"/>
+  </g>
+  <path d="M36 452 C 86 452, 104 360, 158 360 S 232 432, 290 396"
+        fill="none" stroke="#43A047" stroke-width="36" stroke-linecap="round"/>
+  <path d="M290 396 C 330 372, 352 350, 392 318"
+        fill="none" stroke="#43A047" stroke-width="32" stroke-linecap="round"
+        stroke-dasharray="2 46"/>
+  <circle cx="290" cy="396" r="27" fill="#FFFFFF" stroke="#43A047" stroke-width="15"/>
+  <g transform="translate(430 262)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M -20 30 C -20 12, -46 0, -46 -26 A 46 46 0 1 1 46 -26 C 46 0, 20 12, 20 30 Z"
+          stroke="#FDD835" stroke-width="22"/>
+    <line x1="-18" y1="62" x2="18" y2="62" stroke="#90A4AE" stroke-width="22"/>
+    <line x1="-9" y1="94" x2="9" y2="94" stroke="#90A4AE" stroke-width="22"/>
+  </g>
+</svg>

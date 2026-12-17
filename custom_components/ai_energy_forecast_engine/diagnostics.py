@@ -1,0 +1,38 @@
+"""Diagnostics for the AI Energy Forecast Engine."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+from .coordinator import ForecastConfigEntry
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: ForecastConfigEntry
+) -> dict[str, Any]:
+    """Return model and data details for troubleshooting.
+
+    Location and raw history are left out on purpose.
+    """
+    coordinator = entry.runtime_data
+    data = coordinator.data
+    stored = coordinator.stored
+    return {
+        "config": coordinator.config,
+        "trained_at": stored.get("trained_at"),
+        "models": {
+            target: {
+                "kind": model.get("kind"),
+                "parameters": len(model.get("coef") or model.get("values") or []),
+            }
+            for target, model in stored.get("models", {}).items()
+            if model
+        },
+        "training_metrics": stored.get("metrics"),
+        "accuracy": stored.get("accuracy"),
+        "weather_log_hours": len(stored.get("weather", {})),
+        "weather_forecast_available": data.weather_available if data else None,
+        "forecast_hours": len(data.hours) if data else 0,
+    }

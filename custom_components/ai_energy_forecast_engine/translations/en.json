@@ -1,0 +1,89 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "AI Energy Forecast Engine",
+        "description": "Select at least one energy sensor. The forecast learns from the long-term statistics of the last 60 days.",
+        "data": {
+          "pv_entity": "PV energy sensor",
+          "consumption_entity": "Consumption energy sensor",
+          "weather_entity": "Weather entity"
+        },
+        "data_description": {
+          "pv_entity": "Cumulative energy sensor (kWh) of the PV production, for example from the inverter.",
+          "consumption_entity": "Cumulative energy sensor (kWh) of the household consumption.",
+          "weather_entity": "Weather entity with an hourly forecast. Improves the forecast considerably."
+        }
+      }
+    },
+    "error": {
+      "no_target": "Select at least a PV or a consumption sensor."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "AI Energy Forecast Engine",
+        "data": {
+          "pv_entity": "PV energy sensor",
+          "consumption_entity": "Consumption energy sensor",
+          "weather_entity": "Weather entity"
+        },
+        "data_description": {
+          "pv_entity": "Cumulative energy sensor (kWh) of the PV production, for example from the inverter.",
+          "consumption_entity": "Cumulative energy sensor (kWh) of the household consumption.",
+          "weather_entity": "Weather entity with an hourly forecast. Improves the forecast considerably."
+        }
+      }
+    },
+    "error": {
+      "no_target": "Select at least a PV or a consumption sensor."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "pv_today": {
+        "name": "PV forecast today"
+      },
+      "pv_remaining_today": {
+        "name": "PV forecast remaining today"
+      },
+      "pv_tomorrow": {
+        "name": "PV forecast tomorrow"
+      },
+      "pv_current_hour": {
+        "name": "PV forecast current hour"
+      },
+      "pv_next_hour": {
+        "name": "PV forecast next hour"
+      },
+      "pv_error_yesterday": {
+        "name": "PV forecast error yesterday"
+      },
+      "consumption_today": {
+        "name": "Consumption forecast today"
+      },
+      "consumption_remaining_today": {
+        "name": "Consumption forecast remaining today"
+      },
+      "consumption_tomorrow": {
+        "name": "Consumption forecast tomorrow"
+      },
+      "consumption_current_hour": {
+        "name": "Consumption forecast current hour"
+      },
+      "consumption_next_hour": {
+        "name": "Consumption forecast next hour"
+      },
+      "consumption_error_yesterday": {
+        "name": "Consumption forecast error yesterday"
+      }
+    }
+  },
+  "services": {
+    "retrain": {
+      "name": "Retrain models",
+      "description": "Retrains the forecast models of all entries now instead of waiting for the daily training."
+    }
+  }
+}

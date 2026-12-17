@@ -1,0 +1,7 @@
+{
+  "services": {
+    "retrain": {
+      "service": "mdi:brain"
+    }
+  }
+}

@@ -1,0 +1,105 @@
+"""Tests of the pure forecast models."""
+
+from datetime import UTC, datetime, timedelta
+import json
+import random
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.ai_energy_forecast_engine.model import (
+    MIN_DAYS_FOR_ML,
+    HourInput,
+    Location,
+    clear_sky_index,
+    mean_absolute_error,
+    predict,
+    solar_elevation,
+    train,
+)
+
+BERLIN = Location(52.5, 13.4, ZoneInfo("Europe/Berlin"))
+START = datetime(2026, 4, 1, tzinfo=UTC)
+
+
+def _data(days: int, seed: int = 1):
+    rng = random.Random(seed)
+    hours, pv, consumption = [], [], []
+    for i in range(days * 24):
+        start = START + timedelta(hours=i)
+        cloud, temperature = rng.random(), rng.uniform(0, 20)
+        hours.append(HourInput(start, cloud, temperature))
+        pv.append(
+            5000 * clear_sky_index(BERLIN, start) * (1 - 0.75 * cloud**2)
+            + rng.gauss(0, 50)
+        )
+        local = start.astimezone(BERLIN.time_zone)
+        consumption.append(
+            300
+            + (400 if 17 <= local.hour <= 21 else 0)
+            + (200 if local.weekday() >= 5 else 0)
+            + 30 * max(0.0, 15 - temperature)
+        )
+    return hours, pv, consumption
+
+
+def test_solar_elevation_matches_reference() -> None:
+    # Berlin, summer solstice, solar noon: 90 - 52.5 + 23.44 = 60.9 degrees.
+    noon = datetime(2026, 6, 21, 11, 13, tzinfo=UTC)
+    assert solar_elevation(52.5, 13.4, noon) == pytest.approx(60.9, abs=0.5)
+    assert solar_elevation(52.5, 13.4, datetime(2026, 6, 21, 23, tzinfo=UTC)) < 0
+
+
+@pytest.mark.parametrize("target", ["pv", "consumption"])
+def test_ridge_beats_baseline_with_weather(target: str) -> None:
+    hours, pv, consumption = _data(45)
+    values = pv if target == "pv" else consumption
+    result = train(target, hours, values, BERLIN)
+    assert result.metrics["selected"] == "ridge"
+    assert (
+        result.metrics["validation_mae_ridge_wh"]
+        < result.metrics["validation_mae_profile_wh"]
+    )
+
+
+def test_short_history_uses_profile() -> None:
+    hours, pv, _ = _data(MIN_DAYS_FOR_ML - 2)
+    result = train("pv", hours, pv, BERLIN)
+    assert result.model is not None
+    assert result.model["kind"] == "profile"
+    assert result.metrics["selected"] == "profile"
+
+
+def test_no_history() -> None:
+    result = train("consumption", [], [], BERLIN)
+    assert result.model is None
+
+
+def test_pv_is_zero_at_night_and_never_negative() -> None:
+    hours, pv, _ = _data(30)
+    model = train("pv", hours, pv, BERLIN).model
+    night = HourInput(datetime(2026, 6, 1, 0, tzinfo=UTC), 0.2, 10)
+    day = HourInput(datetime(2026, 6, 1, 11, tzinfo=UTC), 0.0, 20)
+    night_value, day_value = predict(model, [night, day], BERLIN)
+    assert night_value == 0
+    assert day_value > 3000
+
+
+def test_missing_weather_is_imputed() -> None:
+    hours, _, consumption = _data(30)
+    model = train("consumption", hours, consumption, BERLIN).model
+    (value,) = predict(model, [HourInput(START + timedelta(days=31))], BERLIN)
+    assert value > 0
+
+
+def test_model_is_json_serializable() -> None:
+    hours, pv, _ = _data(30)
+    model = train("pv", hours, pv, BERLIN).model
+    assert predict(json.loads(json.dumps(model)), hours[:24], BERLIN) == predict(
+        model, hours[:24], BERLIN
+    )
+
+
+def test_mean_absolute_error() -> None:
+    assert mean_absolute_error([1, 2, 3], [2, 2, 5]) == 1
+    assert mean_absolute_error([], []) is None
