@@ -20,6 +20,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy, UnitOfTemperature
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -27,13 +29,19 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
     CONF_CONSUMPTION_ENTITY,
+    CONF_EXCLUDED_ENTITIES,
+    CONF_OPEN_METEO,
     CONF_PV_ENTITY,
+    CONF_PV_LIMIT,
     CONF_WEATHER_ENTITY,
+    CONF_WORKDAY_ENTITY,
     DAY_AHEAD_KEEP_DAYS,
     DOMAIN,
     HISTORY_DAYS,
+    ISSUE_NO_HISTORY,
     LOGGER,
     RETRAIN_INTERVAL,
+    STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
     TARGET_CONSUMPTION,
     TARGET_PV,
@@ -41,7 +49,15 @@ from .const import (
     WEATHER_HISTORY_DAYS,
     WEATHER_LOG_DAYS,
 )
-from .model import HourInput, Location, mean_absolute_error, predict, train
+from .model import (
+    HourInput,
+    Location,
+    mean_absolute_error,
+    predict,
+    train,
+    weighted_absolute_percentage_error,
+)
+from .open_meteo import OpenMeteoError, async_get_hourly
 
 type ForecastConfigEntry = ConfigEntry[ForecastCoordinator]
 # (cloud fraction 0..1, temperature in °C). All temperatures are normalized to
@@ -62,6 +78,7 @@ class ForecastData:
     accuracy: dict[str, dict[str, Any] | None]
     trained_at: datetime | None
     weather_available: bool = False
+    weather_source: str | None = None
     hourly: dict[str, dict[datetime, float]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -137,6 +154,41 @@ def to_celsius(value: Any, unit: str | None) -> float | None:
         return None
 
 
+class ForecastStore(Store[dict[str, Any]]):
+    """Persisted models, logs and day-ahead forecasts of one config entry."""
+
+    async def _async_migrate_func(
+        self,
+        old_major_version: int,
+        old_minor_version: int,
+        old_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Migrate stored data from older versions."""
+        if old_major_version > STORAGE_VERSION:
+            raise NotImplementedError
+        data = dict(old_data)
+        if old_minor_version < 2:
+            # 0.1 accuracy entries lack the percentage error; recompute them.
+            # Models lack "trained_config" and are retrained automatically.
+            data.pop("accuracy", None)
+        return data
+
+
+def forecast_store(hass: HomeAssistant, entry_id: str) -> ForecastStore:
+    """Return the store of a config entry."""
+    return ForecastStore(
+        hass,
+        STORAGE_VERSION,
+        f"{DOMAIN}.{entry_id}",
+        minor_version=STORAGE_MINOR_VERSION,
+    )
+
+
+def issue_id(entry_id: str, target: str) -> str:
+    """Return the repair issue id for a target without history."""
+    return f"{ISSUE_NO_HISTORY}_{entry_id}_{target}"
+
+
 class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     """Fetch history, train models and produce forecasts."""
 
@@ -151,11 +203,12 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             name=DOMAIN,
             update_interval=UPDATE_INTERVAL,
         )
-        self.store: Store[dict[str, Any]] = Store(
-            hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
-        )
+        self.store = forecast_store(hass, entry.entry_id)
         self.stored: dict[str, Any] = {}
         self._force_retrain = False
+        self._day_off_cache: dict[date, bool] = {}
+        self._weather_source: str | None = None
+        self._open_meteo_failed = False
 
     # ------------------------------------------------------------------ #
     # Configuration
@@ -183,6 +236,39 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     def weather_entity(self) -> str | None:
         """Return the configured weather entity."""
         return self.config.get(CONF_WEATHER_ENTITY) or None
+
+    @property
+    def use_open_meteo(self) -> bool:
+        """Return whether weather comes from Open-Meteo."""
+        return bool(self.config.get(CONF_OPEN_METEO))
+
+    @property
+    def pv_limit_wh(self) -> float | None:
+        """Return the maximum PV energy per hour (W limit for one hour)."""
+        limit = self.config.get(CONF_PV_LIMIT)
+        return float(limit) if limit else None
+
+    @property
+    def excluded_entities(self) -> list[str]:
+        """Return the large consumers subtracted from the consumption."""
+        return sorted(self.config.get(CONF_EXCLUDED_ENTITIES) or [])
+
+    @property
+    def workday_entity(self) -> str | None:
+        """Return the workday sensor that marks holidays."""
+        return self.config.get(CONF_WORKDAY_ENTITY) or None
+
+    @property
+    def training_config(self) -> dict[str, Any]:
+        """Return everything a trained model depends on."""
+        return {
+            "targets": self.targets,
+            "weather": self.weather_entity,
+            "open_meteo": self.use_open_meteo,
+            "pv_limit_wh": self.pv_limit_wh,
+            "excluded": self.excluded_entities,
+            "workday": self.workday_entity,
+        }
 
     def weather_temperature_unit(self) -> str:
         """Return the unit the weather entity reports temperatures in.
@@ -232,10 +318,12 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         _, end = local_day_bounds(today + timedelta(days=1))
         horizon = hours_between(start, end)
         logged = self.stored["weather"]
+        days_off = await self._async_days_off(horizon)
         inputs = [
             HourInput(
                 hour,
                 *forecast_weather.get(hour, logged.get(hour.isoformat(), (None, None))),
+                day_off=days_off.get(dt_util.as_local(hour).date()),
             )
             for hour in horizon
         ]
@@ -266,6 +354,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             accuracy=accuracy,
             trained_at=dt_util.parse_datetime(trained_at) if trained_at else None,
             weather_available=bool(forecast_weather),
+            weather_source=self._weather_source if forecast_weather else None,
         )
 
     def _needs_training(self, now: datetime) -> bool:
@@ -274,6 +363,8 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         models = self.stored["models"]
         if any(not models.get(target) for target in self.targets):
             return True
+        if self.stored.get("trained_config") != self.training_config:
+            return True
         trained_at = dt_util.parse_datetime(self.stored.get("trained_at") or "")
         return trained_at is None or now - trained_at >= RETRAIN_INTERVAL
 
@@ -281,25 +372,106 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         end = floor_hour(now)
         start = end - timedelta(days=HISTORY_DAYS)
         weather = await self._async_weather_history(start, end)
+        days_off = await self._async_days_off(hours_between(start, end))
         models: dict[str, Any] = {}
         metrics: dict[str, Any] = {}
         for target, entity_id in self.targets.items():
-            energy = await self._async_energy_history(entity_id, start, end)
+            energy = await self._async_target_history(target, entity_id, start, end)
             hours = sorted(energy)
-            inputs = [HourInput(h, *weather.get(h, (None, None))) for h in hours]
+            inputs = [
+                HourInput(
+                    h,
+                    *weather.get(h, (None, None)),
+                    day_off=days_off.get(dt_util.as_local(h).date()),
+                )
+                for h in hours
+            ]
             result = await self.hass.async_add_executor_job(
-                train, target, inputs, [energy[h] for h in hours], self.location
+                train,
+                target,
+                inputs,
+                [energy[h] for h in hours],
+                self.location,
+                self.pv_limit_wh if target == TARGET_PV else None,
             )
             models[target] = result.model
             metrics[target] = result.metrics
+            self._update_history_issue(target, entity_id, has_history=bool(hours))
             LOGGER.debug("Trained %s model for %s: %s", target, entity_id, metrics)
         self.stored["models"] = models
         self.stored["metrics"] = metrics
         self.stored["trained_at"] = now.isoformat()
+        self.stored["trained_config"] = self.training_config
+        for target in (TARGET_PV, TARGET_CONSUMPTION):
+            if target not in self.targets:
+                ir.async_delete_issue(
+                    self.hass, DOMAIN, issue_id(self.config_entry.entry_id, target)
+                )
+
+    def _update_history_issue(
+        self, target: str, entity_id: str, *, has_history: bool
+    ) -> None:
+        """Show a repair issue while a sensor has no long-term statistics."""
+        issue = issue_id(self.config_entry.entry_id, target)
+        if has_history:
+            ir.async_delete_issue(self.hass, DOMAIN, issue)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_NO_HISTORY,
+            translation_placeholders={
+                "entity_id": entity_id,
+                "title": self.config_entry.title,
+            },
+        )
 
     # ------------------------------------------------------------------ #
     # Energy history
     # ------------------------------------------------------------------ #
+
+    async def _async_target_history(
+        self, target: str, entity_id: str, start: datetime, end: datetime
+    ) -> dict[datetime, float]:
+        """Return the hourly energy (Wh) the model learns for a target.
+
+        For consumption, the configured large consumers (wallbox, heat pump,
+        ...) are subtracted: their usage is driven by decisions, not by time
+        and weather, and would spoil the forecast of the base load.
+        """
+        energy = await self._async_energy_history(entity_id, start, end)
+        if target != TARGET_CONSUMPTION:
+            return energy
+        for excluded in self.excluded_entities:
+            used = await self._async_energy_history(excluded, start, end)
+            for hour, value in energy.items():
+                energy[hour] = max(0.0, value - used.get(hour, 0.0))
+        return energy
+
+    async def _async_days_off(self, hours: list[datetime]) -> dict[date, bool]:
+        """Return which local days are days off according to the workday sensor."""
+        if not (entity_id := self.workday_entity):
+            return {}
+        days = {dt_util.as_local(hour).date() for hour in hours}
+        for day in sorted(days - self._day_off_cache.keys()):
+            try:
+                response = await self.hass.services.async_call(
+                    "workday",
+                    "check_date",
+                    {"entity_id": entity_id, "check_date": day},
+                    blocking=True,
+                    return_response=True,
+                )
+            except HomeAssistantError as err:
+                LOGGER.warning("Could not check %s with %s: %s", day, entity_id, err)
+                return {d: v for d, v in self._day_off_cache.items() if d in days}
+            workday = (response or {}).get(entity_id, {}).get("workday")
+            if isinstance(workday, bool):
+                self._day_off_cache[day] = not workday
+        return {d: v for d, v in self._day_off_cache.items() if d in days}
 
     async def _async_energy_history(
         self, entity_id: str, start: datetime, end: datetime
@@ -327,8 +499,51 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     # Weather
     # ------------------------------------------------------------------ #
 
+    async def _async_open_meteo(
+        self, start: date, end: date
+    ) -> dict[datetime, Weather] | None:
+        """Fetch Open-Meteo weather; None if disabled or unavailable."""
+        if not self.use_open_meteo:
+            return None
+        try:
+            weather = await async_get_hourly(
+                async_get_clientsession(self.hass),
+                self.hass.config.latitude,
+                self.hass.config.longitude,
+                start,
+                end,
+            )
+        except OpenMeteoError as err:
+            # Warn once per outage, not every hour.
+            if not self._open_meteo_failed:
+                LOGGER.warning(
+                    "Open-Meteo is not available, using fallback weather: %s", err
+                )
+            self._open_meteo_failed = True
+            return None
+        if self._open_meteo_failed:
+            LOGGER.info("Open-Meteo is available again")
+        self._open_meteo_failed = False
+        return weather
+
     async def _async_weather_forecast(self) -> dict[datetime, Weather]:
-        """Return the hourly weather forecast keyed by UTC hour start."""
+        """Return the hourly weather forecast keyed by UTC hour start.
+
+        Open-Meteo comes first because the model is trained with its history;
+        the weather entity is the fallback.
+        """
+        today = dt_util.utcnow().date()
+        weather = await self._async_open_meteo(
+            today - timedelta(days=1), today + timedelta(days=2)
+        )
+        if weather:
+            self._weather_source = "open_meteo"
+            return weather
+        self._weather_source = "weather_entity"
+        return await self._async_entity_forecast()
+
+    async def _async_entity_forecast(self) -> dict[datetime, Weather]:
+        """Return the hourly forecast of the weather entity."""
         if not (entity_id := self.weather_entity):
             return {}
         try:
@@ -357,13 +572,21 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     def _log_current_weather(
         self, now: datetime, forecast: dict[datetime, Weather]
     ) -> None:
-        """Keep the conditions of the current hour for later training."""
-        if not (entity_id := self.weather_entity):
+        """Keep the conditions of the current hour for later training.
+
+        The log bridges gaps when Open-Meteo is unavailable during training
+        and extends the history beyond what the recorder keeps.
+        """
+        if not self.weather_entity and not self.use_open_meteo:
             return
         hour = floor_hour(now)
-        weather = _weather_from_state(
-            self.hass.states.get(entity_id), self.hass.config.units.temperature_unit
-        )
+        weather: Weather = (None, None)
+        # Log the source the model is trained with: Open-Meteo if it answered.
+        if (entity_id := self.weather_entity) and self._weather_source != "open_meteo":
+            weather = _weather_from_state(
+                self.hass.states.get(entity_id),
+                self.hass.config.units.temperature_unit,
+            )
         if weather == (None, None):
             weather = forecast.get(hour, (None, None))
         log: dict[str, Any] = self.stored["weather"]
@@ -376,19 +599,27 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     async def _async_weather_history(
         self, start: datetime, end: datetime
     ) -> dict[datetime, Weather]:
-        """Return hourly weather from the integration's log and the recorder."""
-        result: dict[datetime, Weather] = {}
+        """Return hourly weather for training.
+
+        Sources by priority: Open-Meteo, the integration's own log, the
+        recorder history of the weather entity.
+        """
+        result: dict[datetime, Weather] = dict(
+            await self._async_open_meteo(start.date(), end.date()) or {}
+        )
         for key, value in self.stored["weather"].items():
             if (when := dt_util.parse_datetime(key)) is not None:
-                result[when] = (value[0], value[1])
+                result.setdefault(when, (value[0], value[1]))
         if not (entity_id := self.weather_entity):
             return result
 
         recorder_start = max(start, end - timedelta(days=WEATHER_HISTORY_DAYS))
+        # Query from one hour earlier: a state written exactly at the start
+        # would otherwise be neither the start state nor a later change.
         states = await get_instance(self.hass).async_add_executor_job(
             history.state_changes_during_period,
             self.hass,
-            recorder_start,
+            recorder_start - ONE_HOUR,
             end,
             entity_id,
         )
@@ -440,7 +671,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             return None
 
         start, end = local_day_bounds(today - timedelta(days=1))
-        actual = await self._async_energy_history(entity_id, start, end)
+        actual = await self._async_target_history(target, entity_id, start, end)
         hours = [h for h in hours_between(start, end) if h.isoformat() in forecast]
         if not hours or any(h not in actual for h in hours):
             # Statistics of the last hour are compiled a few minutes late.
@@ -451,11 +682,18 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         result = {
             "date": yesterday,
             "mae_wh": round(mean_absolute_error(predicted, measured) or 0.0, 1),
+            "wape_percent": _round_or_none(
+                weighted_absolute_percentage_error(predicted, measured)
+            ),
             "forecast_kwh": round(sum(predicted) / 1000, 3),
             "actual_kwh": round(sum(measured) / 1000, 3),
         }
         self.stored["accuracy"][target] = result
         return result
+
+
+def _round_or_none(value: float | None) -> float | None:
+    return None if value is None else round(value, 1)
 
 
 def _weather_from_state(state: State | None, default_unit: str) -> Weather:

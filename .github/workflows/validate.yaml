@@ -48,4 +48,4 @@ jobs:
           ruff check .
           ruff format --check .
       - name: Pytest
-        run: python -m pytest
+        run: python -m pytest --cov --cov-report=term

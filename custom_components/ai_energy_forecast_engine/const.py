@@ -9,6 +9,10 @@ LOGGER = logging.getLogger(__package__)
 CONF_PV_ENTITY = "pv_entity"
 CONF_CONSUMPTION_ENTITY = "consumption_entity"
 CONF_WEATHER_ENTITY = "weather_entity"
+CONF_OPEN_METEO = "open_meteo"
+CONF_PV_LIMIT = "pv_limit_w"
+CONF_EXCLUDED_ENTITIES = "excluded_entities"
+CONF_WORKDAY_ENTITY = "workday_entity"
 
 UPDATE_INTERVAL = timedelta(hours=1)
 RETRAIN_INTERVAL = timedelta(hours=24)
@@ -20,8 +24,12 @@ WEATHER_LOG_DAYS = HISTORY_DAYS
 DAY_AHEAD_KEEP_DAYS = 31
 
 STORAGE_VERSION = 1
+# 1.2: accuracy entries gained "wape_percent"; models record their config.
+STORAGE_MINOR_VERSION = 2
 
 SERVICE_RETRAIN = "retrain"
 
 TARGET_PV = "pv"
 TARGET_CONSUMPTION = "consumption"
+
+ISSUE_NO_HISTORY = "no_history"

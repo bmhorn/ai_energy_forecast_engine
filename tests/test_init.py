@@ -61,7 +61,7 @@ async def test_setup_creates_sensors(
     assert config_entry.state is ConfigEntryState.LOADED
 
     entities = er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
-    assert len(entities) == 12
+    assert len(entities) == 14
 
     today = _state(hass, config_entry, "pv_today")
     assert float(today.state) > 10
@@ -72,7 +72,7 @@ async def test_setup_creates_sensors(
 
     for entity in entities:
         state = hass.states.get(entity.entity_id)
-        if entity.unique_id.endswith("error_yesterday"):
+        if "error_yesterday" in entity.unique_id:
             # No day-ahead forecast was stored yet.
             assert state.state == "unknown"
         else:
@@ -114,9 +114,12 @@ async def test_accuracy_after_a_day(
         assert accuracy["date"] == "2026-06-16"
         assert accuracy["mae_wh"] >= 0
         assert accuracy["actual_kwh"] > 0
+        assert accuracy["wape_percent"] is not None
 
     state = _state(hass, config_entry, "pv_error_yesterday")
     assert float(state.state) == coordinator.data.accuracy["pv"]["mae_wh"]
+    state = _state(hass, config_entry, "pv_error_yesterday_percent")
+    assert float(state.state) == coordinator.data.accuracy["pv"]["wape_percent"]
 
 
 async def test_retrain_service(

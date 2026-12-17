@@ -7,17 +7,41 @@
         "data": {
           "pv_entity": "PV energy sensor",
           "consumption_entity": "Consumption energy sensor",
+          "open_meteo": "Use Open-Meteo",
           "weather_entity": "Weather entity"
         },
         "data_description": {
+          "open_meteo": "Load weather history (60 days) and forecast from open-meteo.com. The location, rounded to about 1 km, is sent to Open-Meteo. Free, no account needed. Recommended, because the model then learns with complete weather data right away.",
           "pv_entity": "Cumulative energy sensor (kWh) of the PV production, for example from the inverter.",
           "consumption_entity": "Cumulative energy sensor (kWh) of the household consumption.",
-          "weather_entity": "Weather entity with an hourly forecast. Improves the forecast considerably."
+          "weather_entity": "Weather entity with an hourly forecast. With Open-Meteo it is only the fallback when Open-Meteo cannot be reached."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "description": "Optional settings for more accurate forecasts.",
+            "data": {
+              "pv_limit_w": "PV power limit",
+              "excluded_entities": "Large consumers",
+              "workday_entity": "Workday sensor"
+            },
+            "data_description": {
+              "pv_limit_w": "Maximum power the PV system can or may deliver (inverter or feed-in limit). Hours at this limit are not used for learning, and the forecast is capped at it.",
+              "excluded_entities": "Energy sensors of consumers such as a wallbox or heat pump. They are subtracted from the consumption; the consumption forecast then covers the rest of the household.",
+              "workday_entity": "Sensor of the Workday integration. Holidays are then treated like weekends."
+            }
+          }
         }
       }
     },
     "error": {
-      "no_target": "Select at least a PV or a consumption sensor."
+      "no_target": "Select at least a PV or a consumption sensor.",
+      "entity_not_found": "The entity was not found.",
+      "no_statistics": "The sensor does not create long-term statistics. It needs the state class \"total\" or \"total_increasing\".",
+      "excluded_without_consumption": "Large consumers can only be used together with a consumption sensor.",
+      "excluded_no_statistics": "At least one large consumer sensor does not create long-term statistics (state class \"total\" or \"total_increasing\").",
+      "limit_without_pv": "The PV power limit can only be used together with a PV sensor.",
+      "open_meteo_unreachable": "Open-Meteo cannot be reached. Check the internet connection or disable Open-Meteo."
     }
   },
   "options": {
@@ -27,17 +51,41 @@
         "data": {
           "pv_entity": "PV energy sensor",
           "consumption_entity": "Consumption energy sensor",
+          "open_meteo": "Use Open-Meteo",
           "weather_entity": "Weather entity"
         },
         "data_description": {
+          "open_meteo": "Load weather history (60 days) and forecast from open-meteo.com. The location, rounded to about 1 km, is sent to Open-Meteo. Free, no account needed. Recommended, because the model then learns with complete weather data right away.",
           "pv_entity": "Cumulative energy sensor (kWh) of the PV production, for example from the inverter.",
           "consumption_entity": "Cumulative energy sensor (kWh) of the household consumption.",
-          "weather_entity": "Weather entity with an hourly forecast. Improves the forecast considerably."
+          "weather_entity": "Weather entity with an hourly forecast. With Open-Meteo it is only the fallback when Open-Meteo cannot be reached."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "description": "Optional settings for more accurate forecasts.",
+            "data": {
+              "pv_limit_w": "PV power limit",
+              "excluded_entities": "Large consumers",
+              "workday_entity": "Workday sensor"
+            },
+            "data_description": {
+              "pv_limit_w": "Maximum power the PV system can or may deliver (inverter or feed-in limit). Hours at this limit are not used for learning, and the forecast is capped at it.",
+              "excluded_entities": "Energy sensors of consumers such as a wallbox or heat pump. They are subtracted from the consumption; the consumption forecast then covers the rest of the household.",
+              "workday_entity": "Sensor of the Workday integration. Holidays are then treated like weekends."
+            }
+          }
         }
       }
     },
     "error": {
-      "no_target": "Select at least a PV or a consumption sensor."
+      "no_target": "Select at least a PV or a consumption sensor.",
+      "entity_not_found": "The entity was not found.",
+      "no_statistics": "The sensor does not create long-term statistics. It needs the state class \"total\" or \"total_increasing\".",
+      "excluded_without_consumption": "Large consumers can only be used together with a consumption sensor.",
+      "excluded_no_statistics": "At least one large consumer sensor does not create long-term statistics (state class \"total\" or \"total_increasing\").",
+      "limit_without_pv": "The PV power limit can only be used together with a PV sensor.",
+      "open_meteo_unreachable": "Open-Meteo cannot be reached. Check the internet connection or disable Open-Meteo."
     }
   },
   "entity": {
@@ -77,6 +125,12 @@
       },
       "consumption_error_yesterday": {
         "name": "Consumption forecast error yesterday"
+      },
+      "pv_error_yesterday_percent": {
+        "name": "PV forecast error yesterday (percent)"
+      },
+      "consumption_error_yesterday_percent": {
+        "name": "Consumption forecast error yesterday (percent)"
       }
     }
   },
@@ -84,6 +138,12 @@
     "retrain": {
       "name": "Retrain models",
       "description": "Retrains the forecast models of all entries now instead of waiting for the daily training."
+    }
+  },
+  "issues": {
+    "no_history": {
+      "title": "{title}: no history for {entity_id}",
+      "description": "The long-term statistics of the last 60 days contain no values for **{entity_id}**, so no forecast can be made.\n\nCheck that the sensor has the state class `total` or `total_increasing` and that the recorder records it. Statistics are compiled hourly; once fixed, this notice disappears at the next training (within an hour)."
     }
   }
 }

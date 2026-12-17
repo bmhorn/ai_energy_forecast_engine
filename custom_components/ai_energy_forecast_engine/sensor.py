@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -78,6 +78,11 @@ def _accuracy(data: ForecastData, target: str, now: datetime) -> float | None:
     return None if accuracy is None else accuracy["mae_wh"]
 
 
+def _accuracy_percent(data: ForecastData, target: str, now: datetime) -> float | None:
+    accuracy = data.accuracy.get(target)
+    return None if accuracy is None else accuracy.get("wape_percent")
+
+
 def _accuracy_attributes(
     data: ForecastData, target: str, now: datetime
 ) -> dict[str, Any]:
@@ -121,6 +126,14 @@ SENSORS: tuple[ForecastSensorDescription, ...] = (
         value_fn=_accuracy,
         attributes_fn=_accuracy_attributes,
         native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=0,
+    ),
+    ForecastSensorDescription(
+        key="error_yesterday_percent",
+        value_fn=_accuracy_percent,
+        native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         suggested_display_precision=0,

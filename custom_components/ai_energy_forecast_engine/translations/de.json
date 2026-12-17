@@ -7,17 +7,41 @@
         "data": {
           "pv_entity": "PV-Energiesensor",
           "consumption_entity": "Verbrauchs-Energiesensor",
+          "open_meteo": "Open-Meteo verwenden",
           "weather_entity": "Wetter-Entität"
         },
         "data_description": {
+          "open_meteo": "Wetterhistorie (60 Tage) und Vorhersage von open-meteo.com laden. Dafür wird der auf etwa 1 km gerundete Standort an Open-Meteo übertragen. Kostenlos, ohne Konto. Empfohlen, weil das Modell so sofort mit vollständigen Wetterdaten lernt.",
           "pv_entity": "Zählender Energiesensor (kWh) der PV-Erzeugung, z. B. aus dem Wechselrichter.",
           "consumption_entity": "Zählender Energiesensor (kWh) des Hausverbrauchs.",
-          "weather_entity": "Wetter-Entität mit stündlicher Vorhersage. Verbessert die Prognose deutlich."
+          "weather_entity": "Wetter-Entität mit stündlicher Vorhersage. Mit Open-Meteo nur Rückfallebene, falls Open-Meteo nicht erreichbar ist."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Erweitert",
+            "description": "Optionale Einstellungen für genauere Prognosen.",
+            "data": {
+              "pv_limit_w": "PV-Leistungsgrenze",
+              "excluded_entities": "Großverbraucher",
+              "workday_entity": "Arbeitstag-Sensor"
+            },
+            "data_description": {
+              "pv_limit_w": "Maximale Leistung, die die PV-Anlage abgeben kann oder darf (Wechselrichter- oder Einspeisegrenze). Stunden an dieser Grenze werden nicht zum Lernen verwendet, die Prognose wird darauf begrenzt.",
+              "excluded_entities": "Energiesensoren von Verbrauchern wie Wallbox oder Wärmepumpe. Sie werden vom Verbrauch abgezogen; die Verbrauchsprognose gilt dann für den übrigen Haushalt.",
+              "workday_entity": "Sensor der Workday-Integration. Feiertage werden dann wie Wochenenden behandelt."
+            }
+          }
         }
       }
     },
     "error": {
-      "no_target": "Bitte mindestens einen PV- oder Verbrauchssensor wählen."
+      "no_target": "Bitte mindestens einen PV- oder Verbrauchssensor wählen.",
+      "entity_not_found": "Die Entität wurde nicht gefunden.",
+      "no_statistics": "Der Sensor erzeugt keine Langzeitstatistik. Er braucht die state_class „total“ oder „total_increasing“.",
+      "excluded_without_consumption": "Großverbraucher lassen sich nur zusammen mit einem Verbrauchssensor verwenden.",
+      "excluded_no_statistics": "Mindestens ein Großverbraucher-Sensor erzeugt keine Langzeitstatistik (state_class „total“ oder „total_increasing“).",
+      "limit_without_pv": "Die PV-Leistungsgrenze lässt sich nur zusammen mit einem PV-Sensor verwenden.",
+      "open_meteo_unreachable": "Open-Meteo ist nicht erreichbar. Bitte Internetverbindung prüfen oder Open-Meteo deaktivieren."
     }
   },
   "options": {
@@ -27,17 +51,41 @@
         "data": {
           "pv_entity": "PV-Energiesensor",
           "consumption_entity": "Verbrauchs-Energiesensor",
+          "open_meteo": "Open-Meteo verwenden",
           "weather_entity": "Wetter-Entität"
         },
         "data_description": {
+          "open_meteo": "Wetterhistorie (60 Tage) und Vorhersage von open-meteo.com laden. Dafür wird der auf etwa 1 km gerundete Standort an Open-Meteo übertragen. Kostenlos, ohne Konto. Empfohlen, weil das Modell so sofort mit vollständigen Wetterdaten lernt.",
           "pv_entity": "Zählender Energiesensor (kWh) der PV-Erzeugung, z. B. aus dem Wechselrichter.",
           "consumption_entity": "Zählender Energiesensor (kWh) des Hausverbrauchs.",
-          "weather_entity": "Wetter-Entität mit stündlicher Vorhersage. Verbessert die Prognose deutlich."
+          "weather_entity": "Wetter-Entität mit stündlicher Vorhersage. Mit Open-Meteo nur Rückfallebene, falls Open-Meteo nicht erreichbar ist."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Erweitert",
+            "description": "Optionale Einstellungen für genauere Prognosen.",
+            "data": {
+              "pv_limit_w": "PV-Leistungsgrenze",
+              "excluded_entities": "Großverbraucher",
+              "workday_entity": "Arbeitstag-Sensor"
+            },
+            "data_description": {
+              "pv_limit_w": "Maximale Leistung, die die PV-Anlage abgeben kann oder darf (Wechselrichter- oder Einspeisegrenze). Stunden an dieser Grenze werden nicht zum Lernen verwendet, die Prognose wird darauf begrenzt.",
+              "excluded_entities": "Energiesensoren von Verbrauchern wie Wallbox oder Wärmepumpe. Sie werden vom Verbrauch abgezogen; die Verbrauchsprognose gilt dann für den übrigen Haushalt.",
+              "workday_entity": "Sensor der Workday-Integration. Feiertage werden dann wie Wochenenden behandelt."
+            }
+          }
         }
       }
     },
     "error": {
-      "no_target": "Bitte mindestens einen PV- oder Verbrauchssensor wählen."
+      "no_target": "Bitte mindestens einen PV- oder Verbrauchssensor wählen.",
+      "entity_not_found": "Die Entität wurde nicht gefunden.",
+      "no_statistics": "Der Sensor erzeugt keine Langzeitstatistik. Er braucht die state_class „total“ oder „total_increasing“.",
+      "excluded_without_consumption": "Großverbraucher lassen sich nur zusammen mit einem Verbrauchssensor verwenden.",
+      "excluded_no_statistics": "Mindestens ein Großverbraucher-Sensor erzeugt keine Langzeitstatistik (state_class „total“ oder „total_increasing“).",
+      "limit_without_pv": "Die PV-Leistungsgrenze lässt sich nur zusammen mit einem PV-Sensor verwenden.",
+      "open_meteo_unreachable": "Open-Meteo ist nicht erreichbar. Bitte Internetverbindung prüfen oder Open-Meteo deaktivieren."
     }
   },
   "entity": {
@@ -77,6 +125,12 @@
       },
       "consumption_error_yesterday": {
         "name": "Verbrauch Prognosefehler gestern"
+      },
+      "pv_error_yesterday_percent": {
+        "name": "PV Prognosefehler gestern (Prozent)"
+      },
+      "consumption_error_yesterday_percent": {
+        "name": "Verbrauch Prognosefehler gestern (Prozent)"
       }
     }
   },
@@ -84,6 +138,12 @@
     "retrain": {
       "name": "Modelle neu trainieren",
       "description": "Trainiert die Prognosemodelle aller Einträge sofort neu, statt auf das tägliche Training zu warten."
+    }
+  },
+  "issues": {
+    "no_history": {
+      "title": "{title}: keine Historie für {entity_id}",
+      "description": "Für **{entity_id}** gibt es in den Langzeitstatistiken der letzten 60 Tage keine Werte, daher kann keine Prognose erstellt werden.\n\nPrüfe, ob der Sensor die state_class `total` oder `total_increasing` hat und ob der Recorder ihn aufzeichnet. Statistiken entstehen stündlich; nach dem Beheben verschwindet dieser Hinweis beim nächsten Training (spätestens nach einer Stunde)."
     }
   }
 }

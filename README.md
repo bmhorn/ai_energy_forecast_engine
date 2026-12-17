@@ -5,16 +5,28 @@ für heute und morgen stundengenau prognostiziert. Die Modelle lernen aus den
 Langzeitstatistiken der eigenen Energiesensoren und optional aus einer
 Wettervorhersage.
 
-**Status: 0.1.0, erste funktionsfähige Version, noch nicht im Alltag erprobt.**
+**Status: funktionsfähig, aber noch nicht im Alltag erprobt.** Die aktuelle
+Version steht in `manifest.json`.
 
 ## Funktionen
 
 - Einrichtung über die Oberfläche: PV-Energiesensor und/oder
-  Verbrauchs-Energiesensor, optional eine Wetter-Entität mit Stundenvorhersage.
-  Änderungen später über **Optionen**.
+  Verbrauchs-Energiesensor. Wetterdaten kommen wahlweise von **Open-Meteo**
+  (empfohlen) und/oder einer Wetter-Entität mit Stundenvorhersage.
+  Die Sensoren werden dabei geprüft (sie brauchen Langzeitstatistiken).
+  Änderungen später über **Optionen**; geänderte Einstellungen lösen ein
+  neues Training aus.
+- Unter **Erweitert** (optional):
+  - *PV-Leistungsgrenze* in W (Wechselrichter- oder Einspeisegrenze): Stunden
+    an der Grenze werden nicht gelernt, die Prognose wird darauf begrenzt.
+  - *Großverbraucher* wie Wallbox oder Wärmepumpe: Sie werden vom Verbrauch
+    abgezogen, die Verbrauchsprognose gilt dann für den übrigen Haushalt.
+  - *Arbeitstag-Sensor* der Workday-Integration: Feiertage zählen wie
+    Wochenenden.
 - Je Ziel (PV, Verbrauch) die Sensoren *Prognose heute*, *Rest heute*, *morgen*,
   *aktuelle Stunde*, *nächste Stunde* (kWh) sowie *Prognosefehler gestern*
-  (mittlerer stündlicher Fehler in Wh). Die Tagessensoren enthalten die
+  (mittlerer stündlicher Fehler in Wh) und *Prognosefehler gestern (Prozent)*
+  (Summe der stündlichen Abweichungen bezogen auf die gemessene Energie). Die Tagessensoren enthalten die
   Stundenwerte im Attribut `forecast`; es wird nicht in der Datenbank gespeichert.
 - Die PV-Prognose erscheint im **Energie-Dashboard**: unter
   *Einstellungen → Dashboards → Energie → Solarproduktion → Prognose* den
@@ -22,29 +34,39 @@ Wettervorhersage.
 - Aktion `ai_energy_forecast_engine.retrain` trainiert sofort neu.
 - Diagnosedaten (Modelltyp, Trainings- und Validierungsfehler) über
   *Diagnose herunterladen*. Standort und Rohdaten sind nicht enthalten.
+- Hat ein Sensor keine Langzeitstatistik, erscheint ein Hinweis unter
+  *Einstellungen → System → Reparaturen*.
 
 ## Funktionsweise
 
 1. **Daten:** Stündliche Energie der letzten 60 Tage aus den
    Recorder-Langzeitstatistiken. Die Energiesensoren brauchen deshalb
    `state_class: total_increasing` bzw. `total`, wie es das Energie-Dashboard
-   ohnehin verlangt. Wetterdaten stammen aus dem Recorder-Verlauf der
-   Wetter-Entität (Standard: 10 Tage) und aus einem eigenen stündlichen
-   Wetterprotokoll, das mit der Zeit bis auf 60 Tage anwächst.
+   ohnehin verlangt. Wetterdaten (Bewölkung, Temperatur) in dieser Reihenfolge:
+   - **Open-Meteo** (wenn aktiviert): Historie der letzten 60 Tage und die
+     Vorhersage aus derselben Quelle. Das Modell lernt also sofort mit
+     vollständigen Wetterdaten, und Training und Prognose passen zusammen.
+   - Ein eigenes stündliches Wetterprotokoll (bis 60 Tage).
+   - Der Recorder-Verlauf der Wetter-Entität (Standard: 10 Tage).
+
+   Ist Open-Meteo nicht erreichbar, springt die Wetter-Entität ein; im Log
+   steht dazu eine Warnung pro Ausfall.
 2. **Modelle** (reines Python, keine zusätzlichen Pakete, läuft auf jedem
    System inklusive Raspberry Pi):
    - *Baseline:* Mittelwert gleicher Stunden (PV: letzte 14 Tage;
      Verbrauch: letzte 28 Tage, getrennt nach Werktag und Wochenende).
    - *Ridge-Regression:* PV über berechneten Sonnenstand je Stunde (erfasst
      Ausrichtung und Verschattung), Bewölkung und Temperatur; Verbrauch über
-     Stunde × Tagtyp sowie Heiz- und Kühlgradstunden.
+     Stunde × Tagtyp (Arbeitstag oder frei) sowie Heiz- und Kühlgradstunden.
+     Die Regularisierung richtet sich nach der Größenordnung jedes Merkmals.
    - Temperaturen werden beim Einlesen nach °C umgerechnet. Die Einheit kommt
      aus dem Attribut `temperature_unit` der Wetter-Entität, sonst aus dem
      Einheitensystem von Home Assistant. Celsius, Fahrenheit und Kelvin
      funktionieren daher gleichermaßen.
 3. **Modellwahl:** Ab 14 Tagen Historie werden beide Modelle auf allen Daten
    außer den letzten 7 Tagen trainiert und auf diesen 7 Tagen verglichen. Nur
-   wenn die Regression die Baseline schlägt, wird sie verwendet. Darunter gilt
+   wenn die Regression die Baseline schlägt, wird sie verwendet. Gekappte
+   PV-Stunden zählen bei diesem Vergleich mit, gegen die begrenzte Prognose. Darunter gilt
    immer die Baseline. Das Training läuft täglich im Hintergrund-Thread.
 4. **Prognose:** stündlich für heute und morgen. Fehlende Wetterwerte werden
    durch Mittelwerte ersetzt.
@@ -68,6 +90,7 @@ Statistikdaten erscheint die Baseline-Prognose.
 │       ├── model.py                 # Modelle (ohne Home-Assistant-Bezug)
 │       ├── sensor.py                # Sensoren
 │       ├── energy.py                # Anbindung Energie-Dashboard
+│       ├── open_meteo.py            # Wetterhistorie und -vorhersage von Open-Meteo
 │       ├── diagnostics.py           # Diagnosedaten
 │       ├── const.py, manifest.json, services.yaml, icons.json
 │       ├── brand/                   # Integrations-Icon
@@ -115,8 +138,10 @@ ruff format --check .
 ```
 
 Die Tests prüfen Modelle, Einrichtung, Optionen, Sensoren, Energie-Dashboard,
-Aktion, Genauigkeitsmessung und Diagnosedaten. Die Recorder-Statistiken werden
-dabei durch synthetische Daten ersetzt.
+Aktion, Genauigkeitsmessung, Großverbraucher, Feiertage, Leistungsgrenze,
+Reparaturhinweise, Speichermigration und Diagnosedaten. Statistik- und
+Wetterabfragen werden zusätzlich gegen einen echten Recorder getestet.
+Die Abdeckung (`python -m pytest --cov`) muss mindestens 90 % betragen.
 
 ## Validierung
 
@@ -169,6 +194,16 @@ HACS-Standardkatalog. Dafür ist später eine gesonderte Aufnahme nach den
 
 Als Mindestversion ist in `hacs.json` Home Assistant 2026.10.0 eingetragen,
 die älteste getestete Version. Laufzeitabhängigkeiten gibt es keine.
+
+## Datenschutz
+
+Die Integration arbeitet lokal. Nur wenn **Open-Meteo** aktiviert ist, fragt
+sie stündlich und einmal täglich für das Training `api.open-meteo.com` ab.
+Übertragen wird dabei nur der Standort aus den Home-Assistant-Einstellungen,
+gerundet auf zwei Nachkommastellen (etwa 1 km); keine Energiedaten. Open-Meteo
+ist für nicht-kommerzielle Nutzung kostenlos und braucht kein Konto, siehe
+[Nutzungsbedingungen](https://open-meteo.com/en/terms). Die Wetterdaten
+stehen unter CC BY 4.0 (Quelle: Open-Meteo.com).
 
 ## Dokumentation
 

@@ -7,12 +7,16 @@ can be unit tested in isolation.
 Two model families exist per target (``pv`` and ``consumption``):
 
 * ``profile``: a baseline that averages recent hours with the same hour of day
-  (and, for consumption, the same day type).
+  (and, for consumption, the same day type: working day or day off).
 * ``ridge``: a ridge regression on calendar, sun position and weather features.
 
 ``train`` fits both, compares them on the most recent days and keeps the ridge
 model only if it beats the baseline there. Models are plain dicts so they can
 be stored as JSON.
+
+PV production can be capped (inverter or feed-in limit). With ``limit_wh``
+the capped hours are left out of training, because they do not show what the
+weather would have allowed, and forecasts are clipped to the limit.
 """
 
 from __future__ import annotations
@@ -26,7 +30,9 @@ from typing import Any, Literal
 
 Target = Literal["pv", "consumption"]
 
-RIDGE_LAMBDA = 1.0
+# Ridge penalty relative to each feature's scale (diagonal of X'X), so features
+# with large values (temperature) are not favored over small ones (sun index).
+RIDGE_LAMBDA = 0.01
 VALIDATION_DAYS = 7
 MIN_DAYS_FOR_ML = 14
 PV_BASELINE_DAYS = 14
@@ -36,6 +42,8 @@ DEFAULT_CLOUD = 0.5
 DEFAULT_TEMPERATURE = 15.0
 HEATING_BASE_TEMPERATURE = 15.0
 COOLING_BASE_TEMPERATURE = 22.0
+# Hours at or above this share of the PV limit count as capped.
+CAPPED_SHARE = 0.97
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +53,7 @@ class HourInput:
     start: datetime
     cloud: float | None = None  # cloud coverage as fraction 0..1
     temperature: float | None = None  # always °C, see coordinator.to_celsius
+    day_off: bool | None = None  # weekend or holiday; None: derive from weekday
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,8 +131,10 @@ def _weather(hour: HourInput, means: Mapping[str, float]) -> tuple[float, float]
     return cloud, temperature
 
 
-def _is_weekend(local: datetime) -> bool:
-    return local.weekday() >= 5
+def _is_day_off(hour: HourInput, location: Location) -> bool:
+    if hour.day_off is not None:
+        return hour.day_off
+    return hour.start.astimezone(location.time_zone).weekday() >= 5
 
 
 def _features(
@@ -139,11 +150,14 @@ def _features(
         sky = clear_sky_index(location, hour.start)
         row = [0.0] * 24
         row[hour.start.astimezone(_UTC).hour] = sky
-        return [*row, sky * cloud, sky * cloud * cloud, sky * temperature]
+        # Temperature enters as deviation from the mean, otherwise it would be
+        # nearly collinear with the clear-sky terms.
+        deviation = temperature - means["temperature"]
+        return [*row, sky * cloud, sky * cloud * cloud, sky * deviation]
 
     local = hour.start.astimezone(location.time_zone)
     row = [0.0] * 48
-    row[local.hour + (24 if _is_weekend(local) else 0)] = 1.0
+    row[local.hour + (24 if _is_day_off(hour, location) else 0)] = 1.0
     heating = max(0.0, HEATING_BASE_TEMPERATURE - temperature)
     cooling = max(0.0, temperature - COOLING_BASE_TEMPERATURE)
     return [*row, heating, cooling]
@@ -200,7 +214,9 @@ def _ridge(rows: Sequence[Sequence[float]], targets: Sequence[float]) -> list[fl
             for j, vj in nonzero:
                 line[j] += vi * vj
     for i in range(size):
-        xtx[i][i] += RIDGE_LAMBDA
+        # Columns that are always zero (night hours) get a tiny penalty so the
+        # system stays solvable; their coefficient is then zero.
+        xtx[i][i] += RIDGE_LAMBDA * xtx[i][i] or 1e-6
     return _solve(xtx, xty)
 
 
@@ -209,11 +225,11 @@ def _ridge(rows: Sequence[Sequence[float]], targets: Sequence[float]) -> list[fl
 # --------------------------------------------------------------------------- #
 
 
-def _profile_key(target: Target, start: datetime, location: Location) -> str:
+def _profile_key(target: Target, hour: HourInput, location: Location) -> str:
     if target == "pv":
-        return str(start.astimezone(_UTC).hour)
-    local = start.astimezone(location.time_zone)
-    return f"{local.hour}:{'we' if _is_weekend(local) else 'wd'}"
+        return str(hour.start.astimezone(_UTC).hour)
+    local = hour.start.astimezone(location.time_zone)
+    return f"{local.hour}:{'we' if _is_day_off(hour, location) else 'wd'}"
 
 
 def _fit_profile(
@@ -228,7 +244,7 @@ def _fit_profile(
     counts: dict[str, int] = defaultdict(int)
     for hour, value in zip(hours, values, strict=True):
         if hour.start > cutoff:
-            key = _profile_key(target, hour.start, location)
+            key = _profile_key(target, hour, location)
             sums[key] += value
             counts[key] += 1
     overall = sum(sums.values()) / max(1, sum(counts.values()))
@@ -265,13 +281,15 @@ def predict(
     for hour in hours:
         if model["kind"] == "profile":
             value = model["values"].get(
-                _profile_key(target, hour.start, location), model["fallback"]
+                _profile_key(target, hour, location), model["fallback"]
             )
         else:
             features = _features(target, hour, location, model["means"])
             value = sum(c * f for c, f in zip(model["coef"], features, strict=True))
         if target == "pv" and clear_sky_index(location, hour.start) == 0.0:
             value = 0.0
+        if (limit := model.get("limit_wh")) is not None:
+            value = min(value, limit)
         result.append(max(0.0, value))
     return result
 
@@ -285,19 +303,36 @@ def mean_absolute_error(
     return sum(abs(p - a) for p, a in zip(predicted, actual, strict=True)) / len(actual)
 
 
+def weighted_absolute_percentage_error(
+    predicted: Sequence[float], actual: Sequence[float]
+) -> float | None:
+    """Return sum(|error|) / sum(actual) in percent, or None if nothing was measured."""
+    total = sum(actual)
+    if total <= 0:
+        return None
+    errors = sum(abs(p - a) for p, a in zip(predicted, actual, strict=True))
+    return errors / total * 100
+
+
 def train(
     target: Target,
     hours: Sequence[HourInput],
     values: Sequence[float],
     location: Location,
+    limit_wh: float | None = None,
 ) -> TrainResult:
     """Fit baseline and ridge model and return the better one.
 
     ``hours`` must be sorted by start time and aligned with ``values`` (Wh).
+    ``limit_wh`` is the maximum energy per hour (PV only): capped hours are
+    not used for fitting, but the validation includes them and compares the
+    measured value with the forecast clipped at the limit, which is what the
+    forecast will deliver.
     """
     if not hours:
         return TrainResult(None, {"samples": 0, "selected": None})
 
+    usable = [limit_wh is None or value < CAPPED_SHARE * limit_wh for value in values]
     span_days = (hours[-1].start - hours[0].start).total_seconds() / 86400
     metrics: dict[str, Any] = {
         "samples": len(hours),
@@ -306,37 +341,53 @@ def train(
             sum(h.cloud is not None for h in hours) / len(hours), 3
         ),
     }
+    if limit_wh is not None:
+        metrics["capped_hours"] = usable.count(False)
+
+    def fit(kind: str, end: int) -> dict[str, Any] | None:
+        fit_hours = [h for h, ok in zip(hours[:end], usable, strict=False) if ok]
+        fit_values = [v for v, ok in zip(values[:end], usable, strict=False) if ok]
+        if not fit_hours:
+            return None
+        fitter = _fit_profile if kind == "profile" else _fit_ridge
+        model = fitter(target, fit_hours, fit_values, location)
+        if limit_wh is not None:
+            model["limit_wh"] = limit_wh
+        return model
 
     if span_days < MIN_DAYS_FOR_ML:
         metrics["selected"] = "profile"
         metrics["reason"] = f"less than {MIN_DAYS_FOR_ML} days of history"
-        return TrainResult(_fit_profile(target, hours, values, location), metrics)
+        return TrainResult(fit("profile", len(hours)), metrics)
 
     split = hours[-1].start - timedelta(days=VALIDATION_DAYS)
     idx = next(i for i, h in enumerate(hours) if h.start > split)
-    train_hours, val_hours = hours[:idx], hours[idx:]
-    train_values, val_values = values[:idx], values[idx:]
+    val_hours, val_values = hours[idx:], values[idx:]
 
-    baseline = _fit_profile(target, train_hours, train_values, location)
-    mae_profile = mean_absolute_error(
-        predict(baseline, val_hours, location), val_values
-    )
-    try:
-        ridge = _fit_ridge(target, train_hours, train_values, location)
-        mae_ridge = mean_absolute_error(predict(ridge, val_hours, location), val_values)
-    except ValueError:
-        mae_ridge = None
+    def validate(kind: str) -> float | None:
+        try:
+            model = fit(kind, idx)
+        except ValueError:
+            return None
+        if model is None:
+            return None
+        return mean_absolute_error(predict(model, val_hours, location), val_values)
 
+    mae_profile = validate("profile")
+    mae_ridge = validate("ridge")
     metrics["validation_mae_profile_wh"] = _round(mae_profile)
     metrics["validation_mae_ridge_wh"] = _round(mae_ridge)
 
-    if mae_ridge is not None and mae_profile is not None and mae_ridge < mae_profile:
-        metrics["selected"] = "ridge"
-        return TrainResult(_fit_ridge(target, hours, values, location), metrics)
+    if mae_ridge is not None and (mae_profile is None or mae_ridge < mae_profile):
+        try:
+            metrics["selected"] = "ridge"
+            return TrainResult(fit("ridge", len(hours)), metrics)
+        except ValueError:
+            pass
 
     metrics["selected"] = "profile"
     metrics["reason"] = "ridge model did not beat the baseline"
-    return TrainResult(_fit_profile(target, hours, values, location), metrics)
+    return TrainResult(fit("profile", len(hours)), metrics)
 
 
 def _round(value: float | None) -> float | None:

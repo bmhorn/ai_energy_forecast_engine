@@ -16,6 +16,7 @@ from custom_components.ai_energy_forecast_engine.model import (
     predict,
     solar_elevation,
     train,
+    weighted_absolute_percentage_error,
 )
 
 BERLIN = Location(52.5, 13.4, ZoneInfo("Europe/Berlin"))
@@ -103,3 +104,36 @@ def test_model_is_json_serializable() -> None:
 def test_mean_absolute_error() -> None:
     assert mean_absolute_error([1, 2, 3], [2, 2, 5]) == 1
     assert mean_absolute_error([], []) is None
+
+
+def test_pv_limit_skips_capped_hours_and_clips_forecast() -> None:
+    hours, pv, _ = _data(30)
+    limit = 3000.0
+    capped = [min(value, limit) for value in pv]
+    result = train("pv", hours, capped, BERLIN, limit_wh=limit)
+    assert result.metrics["capped_hours"] > 0
+    assert result.model["limit_wh"] == limit
+
+    # Without the limit the model would learn the flat top; with it, the
+    # unclipped forecast is higher than the cap and gets clipped exactly.
+    unlimited = train("pv", hours, capped, BERLIN).model
+    noon = HourInput(datetime(2026, 5, 1, 11, tzinfo=UTC), 0.0, 15)
+    (clipped,) = predict(result.model, [noon], BERLIN)
+    assert clipped == limit
+    raw = dict(result.model, limit_wh=None)
+    assert predict(raw, [noon], BERLIN)[0] > predict(unlimited, [noon], BERLIN)[0]
+
+
+def test_day_off_uses_weekend_profile() -> None:
+    hours, _, consumption = _data(10)
+    model = train("consumption", hours, consumption, BERLIN).model
+    # Wednesday 2026-04-01 18:00 local; as day off it gets the weekend level.
+    wednesday = datetime(2026, 4, 1, 16, tzinfo=UTC)
+    (workday,) = predict(model, [HourInput(wednesday, 0.5, 15)], BERLIN)
+    (holiday,) = predict(model, [HourInput(wednesday, 0.5, 15, day_off=True)], BERLIN)
+    assert holiday > workday + 100
+
+
+def test_weighted_absolute_percentage_error() -> None:
+    assert weighted_absolute_percentage_error([110, 90], [100, 100]) == 10
+    assert weighted_absolute_percentage_error([1], [0]) is None

@@ -34,5 +34,6 @@ async def async_get_config_entry_diagnostics(
         "accuracy": stored.get("accuracy"),
         "weather_log_hours": len(stored.get("weather", {})),
         "weather_forecast_available": data.weather_available if data else None,
+        "weather_source": data.weather_source if data else None,
         "forecast_hours": len(data.hours) if data else 0,
     }
