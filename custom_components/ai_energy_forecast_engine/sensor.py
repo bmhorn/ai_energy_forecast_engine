@@ -31,6 +31,7 @@ from .coordinator import (
 )
 
 ATTR_FORECAST = "forecast"
+ATTR_ACTUAL = "actual"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,17 +61,23 @@ def _hour(data: ForecastData, target: str, now: datetime, offset: int) -> float 
     return _kwh(data.energy_wh(target, start, start + ONE_HOUR))
 
 
+def _series(hourly: dict[datetime, float], start: datetime, end: datetime) -> list:
+    return [
+        {"start": dt_util.as_local(hour).isoformat(), "energy_wh": round(wh, 1)}
+        for hour, wh in sorted(hourly.items())
+        if start <= hour < end
+    ]
+
+
 def _hourly(data: ForecastData, target: str, now: datetime, offset: int) -> dict:
     start, end = local_day_bounds(dt_util.as_local(now).date() + timedelta(offset))
-    hourly = data.hourly.get(target, {})
-    return {
-        ATTR_FORECAST: [
-            {"start": dt_util.as_local(hour).isoformat(), "energy_wh": round(wh, 1)}
-            for hour, wh in hourly.items()
-            if start <= hour < end
-        ],
-        "model": data.models.get(target),
+    attributes: dict[str, Any] = {
+        ATTR_FORECAST: _series(data.hourly.get(target, {}), start, end)
     }
+    if offset == 0:
+        attributes[ATTR_ACTUAL] = _series(data.actual.get(target, {}), start, end)
+    attributes["model"] = data.models.get(target)
+    return attributes
 
 
 def _accuracy(data: ForecastData, target: str, now: datetime) -> float | None:
@@ -160,7 +167,7 @@ class ForecastSensor(CoordinatorEntity[ForecastCoordinator], SensorEntity):
 
     entity_description: ForecastSensorDescription
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset({ATTR_FORECAST})
+    _unrecorded_attributes = frozenset({ATTR_FORECAST, ATTR_ACTUAL})
 
     def __init__(
         self,

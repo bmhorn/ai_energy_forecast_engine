@@ -144,8 +144,12 @@ Für PV und Verbrauch gibt es jeweils diese Sensoren:
 | Prognosefehler gestern (Prozent) | % | Summe der stündlichen Abweichungen im Verhältnis zur gemessenen Energie (Diagnose). |
 
 Die Sensoren *Prognose heute* und *Prognose morgen* liefern die Stundenwerte
-im Attribut `forecast`. Dieses Attribut wird nicht in der Datenbank
-gespeichert:
+im Attribut `forecast`. *Prognose heute* enthält zusätzlich im Attribut
+`actual` die gemessenen Werte der bereits abgeschlossenen Stunden von heute,
+berechnet wie die Lerndaten (also mit Netzbilanz und ohne Großverbraucher).
+Home Assistant erstellt die Stundenstatistik einige Minuten nach jeder vollen
+Stunde, daher kann die letzte Stunde bis zur nächsten Aktualisierung fehlen.
+Beide Attribute werden nicht in der Datenbank gespeichert:
 
 ```yaml
 forecast:
@@ -153,6 +157,9 @@ forecast:
     energy_wh: 412.5
   - start: "2026-12-17T11:00:00+01:00"
     energy_wh: 598.0
+actual:
+  - start: "2026-12-17T10:00:00+01:00"
+    energy_wh: 388.0
 model: ridge
 ```
 

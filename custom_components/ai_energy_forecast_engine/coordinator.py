@@ -91,6 +91,7 @@ class ForecastData:
     trained_at: datetime | None
     weather_available: bool = False
     weather_source: str | None = None
+    actual: dict[str, dict[datetime, float]] = field(default_factory=dict)
     hourly: dict[str, dict[datetime, float]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -412,6 +413,14 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                 )
 
         self._remember_day_ahead(today + timedelta(days=1), horizon, forecasts)
+        # Measured energy of today's finished hours, computed like the
+        # training data (grid balance, large consumers subtracted).
+        actual = {
+            target: await self._async_target_history(
+                target, entity_id, start, floor_hour(now)
+            )
+            for target, entity_id in self.targets.items()
+        }
         accuracy = {
             target: await self._async_accuracy(target, entity_id, today)
             for target, entity_id in self.targets.items()
@@ -428,6 +437,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             },
             metrics={t: self.stored["metrics"].get(t, {}) for t in self.targets},
             accuracy=accuracy,
+            actual=actual,
             trained_at=dt_util.parse_datetime(trained_at) if trained_at else None,
             weather_available=bool(forecast_weather),
             weather_source=self._weather_source if forecast_weather else None,

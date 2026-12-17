@@ -67,6 +67,12 @@ async def test_setup_creates_sensors(
     assert float(today.state) > 10
     assert today.attributes["unit_of_measurement"] == "kWh"
     assert len(today.attributes["forecast"]) == 24
+    # Measured values of the finished hours of today (00:00-12:00 local).
+    actual = today.attributes["actual"]
+    assert len(actual) == 12
+    assert actual[0]["start"] == "2026-06-15T00:00:00+02:00"
+    assert actual[-1]["start"] == "2026-06-15T11:00:00+02:00"
+    assert "actual" not in _state(hass, config_entry, "pv_tomorrow").attributes
     # The synthetic history has 60 clean days, so the ridge model wins.
     assert today.attributes["model"] == "ridge"
 
