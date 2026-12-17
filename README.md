@@ -1,216 +1,252 @@
 # AI Energy Forecast Engine
 
-Benutzerdefinierte Home-Assistant-Integration, die PV-Ertrag und Stromverbrauch
-für heute und morgen stundengenau prognostiziert. Die Modelle lernen aus den
-Langzeitstatistiken der eigenen Energiesensoren und optional aus einer
-Wettervorhersage.
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Validate](https://github.com/bmhorn/ai_energy_forecast_engine/actions/workflows/validate.yaml/badge.svg)](https://github.com/bmhorn/ai_energy_forecast_engine/actions/workflows/validate.yaml)
+[![Release](https://img.shields.io/github/v/release/bmhorn/ai_energy_forecast_engine)](https://github.com/bmhorn/ai_energy_forecast_engine/releases)
 
-**Status: funktionsfähig, aber noch nicht im Alltag erprobt.** Die aktuelle
-Version steht in `manifest.json`.
+Eine Home-Assistant-Integration, die **PV-Ertrag** und **Stromverbrauch** für
+heute und morgen stundengenau vorhersagt. Sie lernt aus den Daten deiner
+eigenen Energiesensoren und berücksichtigt das Wetter. Du brauchst dafür weder
+Cloud-Konto noch API-Schlüssel oder Angaben zur Anlage wie Ausrichtung,
+Neigung oder Modulleistung.
+
+> [!NOTE]
+> Das Projekt ist noch jung. Die Integration ist funktionsfähig und getestet,
+> aber noch nicht lange im Alltag erprobt. Rückmeldungen und Fehlerberichte
+> sind willkommen.
 
 ## Funktionen
 
-- Einrichtung über die Oberfläche: PV-Energiesensor und/oder
-  Verbrauchs-Energiesensor. Wetterdaten kommen wahlweise von **Open-Meteo**
-  (empfohlen) und/oder einer Wetter-Entität mit Stundenvorhersage.
-  Die Sensoren werden dabei geprüft (sie brauchen Langzeitstatistiken).
-  Änderungen später über **Optionen**; geänderte Einstellungen lösen ein
-  neues Training aus.
-- Unter **Erweitert** (optional):
-  - *PV-Leistungsgrenze* in W (Wechselrichter- oder Einspeisegrenze): Stunden
-    an der Grenze werden nicht gelernt, die Prognose wird darauf begrenzt.
-  - *Großverbraucher* wie Wallbox oder Wärmepumpe: Sie werden vom Verbrauch
-    abgezogen, die Verbrauchsprognose gilt dann für den übrigen Haushalt.
-  - *Arbeitstag-Sensor* der Workday-Integration: Feiertage zählen wie
-    Wochenenden.
-- Je Ziel (PV, Verbrauch) die Sensoren *Prognose heute*, *Rest heute*, *morgen*,
-  *aktuelle Stunde*, *nächste Stunde* (kWh) sowie *Prognosefehler gestern*
-  (mittlerer stündlicher Fehler in Wh) und *Prognosefehler gestern (Prozent)*
-  (Summe der stündlichen Abweichungen bezogen auf die gemessene Energie). Die Tagessensoren enthalten die
-  Stundenwerte im Attribut `forecast`; es wird nicht in der Datenbank gespeichert.
-- Die PV-Prognose erscheint im **Energie-Dashboard**: unter
-  *Einstellungen → Dashboards → Energie → Solarproduktion → Prognose* den
-  Eintrag dieser Integration auswählen.
-- Aktion `ai_energy_forecast_engine.retrain` trainiert sofort neu.
-- Diagnosedaten (Modelltyp, Trainings- und Validierungsfehler) über
-  *Diagnose herunterladen*. Standort und Rohdaten sind nicht enthalten.
-- Hat ein Sensor keine Langzeitstatistik, erscheint ein Hinweis unter
-  *Einstellungen → System → Reparaturen*.
+- **Stündliche Prognose** für PV-Erzeugung und Hausverbrauch, für heute und
+  morgen.
+- **Lernt von selbst** aus den Langzeitstatistiken der letzten 60 Tage.
+  Ausrichtung, Verschattung und Verbrauchsgewohnheiten ergeben sich aus den
+  Messwerten.
+- **Verbrauch aus der Netzbilanz:** Wer nur einen Zähler am Netzanschluss
+  hat, etwa einen Shelly Pro 3EM, bekommt den Hausverbrauch aus Netzbezug,
+  Einspeisung, PV und optional Batterie berechnet.
+- **Wetter von Open-Meteo** (kostenlos, ohne Konto) oder von einer
+  vorhandenen Wetter-Entität.
+- **Energie-Dashboard:** Die PV-Prognose lässt sich dort direkt als
+  Solarprognose einbinden.
+- **Erfolgskontrolle:** Sensoren zeigen, wie genau die Prognose für gestern
+  war.
+- **Optionale Verfeinerungen:** PV-Leistungsgrenze (fest oder dynamisch),
+  Herausrechnen von Großverbrauchern wie Wallbox oder Wärmepumpe sowie
+  Feiertage über die Workday-Integration.
+- **Läuft überall:** reines Python ohne zusätzliche Pakete, auch auf einem
+  Raspberry Pi.
+
+## Voraussetzungen
+
+- Home Assistant **2026.10** oder neuer.
+- Mindestens ein zählender Energiesensor (kWh) für PV-Erzeugung oder
+  Hausverbrauch mit `state_class: total_increasing` oder `total`. Sensoren,
+  die du im Energie-Dashboard nutzen kannst, erfüllen das bereits. Statt
+  eines Verbrauchssensors gehen auch Zähler für Netzbezug und Einspeisung,
+  siehe [Netzbilanz](#verbrauch-aus-der-netzbilanz).
+- Am besten einige Wochen Messhistorie. Die erste Prognose gibt es schon nach
+  einer Stunde. Wie die Genauigkeit mit der Zeit steigt, steht unter
+  [Funktionsweise](#funktionsweise).
+
+## Installation
+
+### Über HACS (empfohlen)
+
+[![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bmhorn&repository=ai_energy_forecast_engine&category=integration)
+
+1. In HACS oben rechts im Menü **Benutzerdefinierte Repositories** öffnen.
+2. `https://github.com/bmhorn/ai_energy_forecast_engine` mit dem Typ
+   **Integration** hinzufügen.
+3. **AI Energy Forecast Engine** suchen und herunterladen.
+4. Home Assistant neu starten.
+
+### Manuell
+
+1. Die neueste Version von der
+   [Release-Seite](https://github.com/bmhorn/ai_energy_forecast_engine/releases)
+   herunterladen.
+2. Den Ordner `custom_components/ai_energy_forecast_engine` in das Verzeichnis
+   `custom_components` deiner Home-Assistant-Konfiguration kopieren.
+3. Home Assistant neu starten.
+
+## Einrichtung
+
+[![Integration hinzufügen](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ai_energy_forecast_engine)
+
+Unter *Einstellungen → Geräte & Dienste → Integration hinzufügen* nach
+**AI Energy Forecast Engine** suchen und diese Felder ausfüllen:
+
+| Feld | Beschreibung |
+| --- | --- |
+| PV-Energiesensor | Zählender Energiesensor der PV-Erzeugung, z. B. vom Wechselrichter. |
+| Verbrauchs-Energiesensor | Zählender Energiesensor des Hausverbrauchs. Misst dein Zähler nur am Netzanschluss, nimm stattdessen die [Netzbilanz](#verbrauch-aus-der-netzbilanz). |
+| Open-Meteo verwenden | Lädt Wetterhistorie und -vorhersage von Open-Meteo. **Empfohlen**, siehe [Datenschutz](#datenschutz). |
+| Wetter-Entität | Eine Wetter-Entität mit Stundenvorhersage. Zusammen mit Open-Meteo dient sie als Ersatz, falls Open-Meteo ausfällt. |
+
+Nötig ist mindestens einer der beiden Energiesensoren oder die Netzbilanz.
+Ohne Wetterdaten arbeitet die Integration mit reinen Durchschnittswerten.
+
+### Verbrauch aus der Netzbilanz
+
+Viele Zähler sitzen am Netzanschluss, etwa ein **Shelly Pro 3EM**, und messen
+nur, was ins Haus fließt und was eingespeist wird. Daraus allein lässt sich der
+Hausverbrauch nicht ablesen: Scheint die Sonne, sinkt der Netzbezug, obwohl
+das Haus genauso viel verbraucht. Im Abschnitt **Verbrauch aus Netzbilanz**
+berechnet die Integration den Verbrauch deshalb je Stunde selbst:
+
+> Hausverbrauch = Netzbezug + PV-Erzeugung + Batterie-Entladung
+> − Netzeinspeisung − Batterie-Ladung
+
+| Feld | Beschreibung |
+| --- | --- |
+| Netzbezug | Zähler für den Strom aus dem Netz, beim Shelly Pro 3EM z. B. *Total active energy*. Pflicht für die Netzbilanz. |
+| Netzeinspeisung | Zähler für den eingespeisten Strom, beim Shelly Pro 3EM z. B. *Total active returned energy*. |
+| Batterie-Ladung / -Entladung | Optional, falls ein Speicher vorhanden ist. |
+
+Die Netzbilanz ersetzt den Verbrauchssensor und braucht den PV-Sensor. Die
+Integration rechnet mit den Stundenwerten der Langzeitstatistik. Dadurch
+entstehen keine Sprünge, wie sie ein Template-Sensor durch zeitlich versetzte
+Zählerstände hätte. Stunden, in denen ein Zähler keinen Wert hat, lässt sie
+aus.
+
+### Erweiterte Einstellungen
+
+Im Abschnitt **Erweitert** stehen diese optionalen Felder:
+
+| Feld | Beschreibung |
+| --- | --- |
+| PV-Leistungsgrenze (fest) | Maximale PV-Leistung in W, etwa durch den Wechselrichter oder eine Einspeisegrenze. |
+| PV-Leistungsgrenze (Entität) | Eine Entität (`sensor`, `number` oder `input_number` in W oder kW) mit der aktuell gültigen Grenze, z. B. für eine dynamische Einspeisebegrenzung. Ist zusätzlich die feste Grenze gesetzt, gilt sie, wenn die Entität keinen gültigen Wert liefert. |
+| Großverbraucher | Energiesensoren von Verbrauchern wie Wallbox oder Wärmepumpe. Sie werden vom Verbrauch abgezogen, die Prognose gilt dann für den übrigen Haushalt. |
+| Arbeitstag-Sensor | Ein Sensor der [Workday-Integration](https://www.home-assistant.io/integrations/workday/). Feiertage gelten dann wie Wochenenden. |
+
+Stunden, in denen die PV-Anlage an ihrer Grenze lief, lernt das Modell
+nicht. Die Prognose wird auf die Grenze gekappt. Beim Lernen nimmt die
+Integration für jede Stunde die Grenze, die damals galt, für die Prognose den
+aktuellen Wert.
+
+Alle Einstellungen lassen sich später unter **Konfigurieren** ändern. Danach
+trainiert die Integration sofort neu.
+
+## Sensoren
+
+Für PV und Verbrauch gibt es jeweils diese Sensoren:
+
+| Sensor | Einheit | Bedeutung |
+| --- | --- | --- |
+| Prognose heute | kWh | Erwartete Energie für den ganzen heutigen Tag. |
+| Prognose Rest heute | kWh | Erwartete Energie von jetzt bis Mitternacht. |
+| Prognose morgen | kWh | Erwartete Energie für morgen. |
+| Prognose aktuelle Stunde | kWh | Erwartete Energie in der laufenden Stunde. |
+| Prognose nächste Stunde | kWh | Erwartete Energie in der nächsten Stunde. |
+| Prognosefehler gestern | Wh | Mittlere Abweichung pro Stunde zwischen Prognose und Messung für gestern (Diagnose). |
+| Prognosefehler gestern (Prozent) | % | Summe der stündlichen Abweichungen im Verhältnis zur gemessenen Energie (Diagnose). |
+
+Die Sensoren *Prognose heute* und *Prognose morgen* liefern die Stundenwerte
+im Attribut `forecast`. Dieses Attribut wird nicht in der Datenbank
+gespeichert:
+
+```yaml
+forecast:
+  - start: "2026-12-17T10:00:00+01:00"
+    energy_wh: 412.5
+  - start: "2026-12-17T11:00:00+01:00"
+    energy_wh: 598.0
+model: ridge
+```
+
+Das Attribut `model` zeigt, welches Modell gerade aktiv ist: `profile` für die
+Baseline, `ridge` für die Regression (siehe [Funktionsweise](#funktionsweise)).
+
+### Energie-Dashboard
+
+Unter *Einstellungen → Dashboards → Energie* bei der Solarproduktion
+**Prognose** wählen und diesen Eintrag der Integration aktivieren.
+
+### Beispiel: sonnigste Stunde von morgen
+
+Dieses Template findet die Stunde mit dem höchsten erwarteten PV-Ertrag
+morgen, etwa um dann ein Gerät laufen zu lassen. Die Entitäts-ID musst du
+an deine Installation anpassen:
+
+```jinja
+{% set f = state_attr('sensor.ai_energy_forecast_pv_prognose_morgen', 'forecast') or [] %}
+{% set best = f | sort(attribute='energy_wh', reverse=true) | first %}
+{{ (best.start | as_datetime | as_local).strftime('%H:%M') if best else 'unbekannt' }}
+```
+
+## Aktionen
+
+| Aktion | Beschreibung |
+| --- | --- |
+| `ai_energy_forecast_engine.retrain` | Trainiert die Modelle aller Einträge sofort neu, statt auf das tägliche Training zu warten. |
 
 ## Funktionsweise
 
-1. **Daten:** Stündliche Energie der letzten 60 Tage aus den
-   Recorder-Langzeitstatistiken. Die Energiesensoren brauchen deshalb
-   `state_class: total_increasing` bzw. `total`, wie es das Energie-Dashboard
-   ohnehin verlangt. Wetterdaten (Bewölkung, Temperatur) in dieser Reihenfolge:
-   - **Open-Meteo** (wenn aktiviert): Historie der letzten 60 Tage und die
-     Vorhersage aus derselben Quelle. Das Modell lernt also sofort mit
-     vollständigen Wetterdaten, und Training und Prognose passen zusammen.
-   - Ein eigenes stündliches Wetterprotokoll (bis 60 Tage).
-   - Der Recorder-Verlauf der Wetter-Entität (Standard: 10 Tage).
+1. **Daten:** Die Integration liest die stündliche Energie der letzten
+   60 Tage aus den Langzeitstatistiken von Home Assistant. Dazu kommen
+   Bewölkung und Temperatur. Diese stammen von Open-Meteo, aus einem eigenen
+   Wetterprotokoll der Integration oder aus dem Verlauf der Wetter-Entität.
+2. **Modelle:**
+   - *Baseline:* der Mittelwert gleicher Stunden aus den letzten Tagen, beim
+     Verbrauch getrennt nach Arbeitstag und freiem Tag.
+   - *Regression:* Für PV werden Sonnenstand, Bewölkung und Temperatur
+     ausgewertet. Für den Verbrauch zählen Uhrzeit, Tagtyp sowie Heiz- und
+     Kühlbedarf anhand der Temperatur.
+3. **Modellwahl:** Ab 14 Tagen Historie treten beide Modelle gegeneinander an.
+   Gewertet wird, welches die jeweils letzten 7 Tage besser getroffen hätte.
+   Nur wenn die Regression gewinnt, wird sie verwendet. Vorher gilt die
+   Baseline.
+4. **Aktualisierung:** Die Prognose wird stündlich erneuert, das Training
+   läuft einmal täglich im Hintergrund.
+5. **Erfolgskontrolle:** Die am Vortag erstellte Prognose wird am nächsten Tag
+   mit den Messwerten verglichen.
 
-   Ist Open-Meteo nicht erreichbar, springt die Wetter-Entität ein; im Log
-   steht dazu eine Warnung pro Ausfall.
-2. **Modelle** (reines Python, keine zusätzlichen Pakete, läuft auf jedem
-   System inklusive Raspberry Pi):
-   - *Baseline:* Mittelwert gleicher Stunden (PV: letzte 14 Tage;
-     Verbrauch: letzte 28 Tage, getrennt nach Werktag und Wochenende).
-   - *Ridge-Regression:* PV über berechneten Sonnenstand je Stunde (erfasst
-     Ausrichtung und Verschattung), Bewölkung und Temperatur; Verbrauch über
-     Stunde × Tagtyp (Arbeitstag oder frei) sowie Heiz- und Kühlgradstunden.
-     Die Regularisierung richtet sich nach der Größenordnung jedes Merkmals.
-   - Temperaturen werden beim Einlesen nach °C umgerechnet. Die Einheit kommt
-     aus dem Attribut `temperature_unit` der Wetter-Entität, sonst aus dem
-     Einheitensystem von Home Assistant. Celsius, Fahrenheit und Kelvin
-     funktionieren daher gleichermaßen.
-3. **Modellwahl:** Ab 14 Tagen Historie werden beide Modelle auf allen Daten
-   außer den letzten 7 Tagen trainiert und auf diesen 7 Tagen verglichen. Nur
-   wenn die Regression die Baseline schlägt, wird sie verwendet. Gekappte
-   PV-Stunden zählen bei diesem Vergleich mit, gegen die begrenzte Prognose. Darunter gilt
-   immer die Baseline. Das Training läuft täglich im Hintergrund-Thread.
-4. **Prognose:** stündlich für heute und morgen. Fehlende Wetterwerte werden
-   durch Mittelwerte ersetzt.
-5. **Erfolgskontrolle:** Die zuletzt am Vortag erstellte Prognose eines Tages
-   wird gespeichert und am Folgetag mit den Messwerten verglichen
-   (Sensor *Prognosefehler gestern*).
+Details zum Training (Modelltyp, Trainings- und Validierungsfehler) liefert
+*Diagnose herunterladen* auf der Seite der Integration. Standort und Rohdaten
+sind darin nicht enthalten.
 
-Ohne Historie sind die Sensoren *nicht verfügbar*; nach der ersten Stunde mit
-Statistikdaten erscheint die Baseline-Prognose.
+## Fehlerbehebung
 
-## Projektstruktur
+**Die Sensoren sind „nicht verfügbar“.**
+Es gibt noch keine Statistikdaten. Nach der ersten vollen Stunde mit Daten
+erscheint eine Prognose. Fehlt die Statistik dauerhaft, zeigt Home Assistant
+unter *Einstellungen → System → Reparaturen* einen Hinweis. Prüfe dann, ob der
+Sensor `state_class: total_increasing` oder `total` hat und vom Recorder
+aufgezeichnet wird.
 
-```text
-.
-├── .github/workflows/validate.yaml  # hassfest, HACS, Ruff und Pytest
-├── custom_components/
-│   └── ai_energy_forecast_engine/
-│       ├── __init__.py              # Setup, Entladen, Aktion retrain
-│       ├── config_flow.py           # Einrichtung und Optionen
-│       ├── coordinator.py           # Daten, Training, Prognose, Genauigkeit
-│       ├── model.py                 # Modelle (ohne Home-Assistant-Bezug)
-│       ├── sensor.py                # Sensoren
-│       ├── energy.py                # Anbindung Energie-Dashboard
-│       ├── open_meteo.py            # Wetterhistorie und -vorhersage von Open-Meteo
-│       ├── diagnostics.py           # Diagnosedaten
-│       ├── const.py, manifest.json, services.yaml, icons.json
-│       ├── brand/                   # Integrations-Icon
-│       └── translations/            # en, de
-├── assets/icon.svg                  # Vorlage des Icons
-├── tests/                           # Pytest-Tests
-├── hacs.json
-├── pyproject.toml                   # Ruff- und Pytest-Konfiguration
-└── requirements-dev.txt             # Entwicklungswerkzeuge
-```
+**Die Prognose ist ungenau.**
+In den ersten zwei Wochen gilt nur die Baseline. Mit Open-Meteo lernt das
+Modell schneller, weil die Wetterhistorie sofort vollständig ist. Mit
+Leistungsgrenze, Großverbrauchern und Arbeitstag-Sensor wird es meist
+genauer.
 
-## GitHub vorbereiten
+**Open-Meteo ist nicht erreichbar.**
+Ist eine Wetter-Entität eingetragen, springt sie automatisch ein. Im Log
+steht dazu eine Warnung.
 
-1. In `custom_components/ai_energy_forecast_engine/manifest.json` prüfen, ob
-   `bmhorn` der richtige GitHub-Benutzername ist.
-2. Ein öffentliches Repository anlegen, beispielsweise `ai_energy_forecast_engine`.
-   Bei einem anderen Namen auch die URLs im Manifest anpassen.
-3. Eine Repository-Beschreibung hinterlegen, Issues aktivieren und passende
-   Topics setzen, beispielsweise `home-assistant`, `hacs`, `solar` und
-   `machine-learning`.
-4. Die beiliegende MIT-Lizenz und die Copyright-Angabe vor Veröffentlichung
-   prüfen und bei Bedarf anpassen.
-5. Die Dateien in das GitHub-Repository hochladen.
-
-## Lokale Entwicklungsumgebung
-
-Entwickelt und getestet wird gegen **Home Assistant Core 2026.10.4**, die
-Version, die `pytest-homeassistant-custom-component` 0.13.375 voraussetzt.
-Beide Versionen stehen in `requirements-dev.txt` und werden nur gemeinsam
-aktualisiert. Benötigt wird Python 3.14 ab 3.14.2.
-
-```bash
-python3.14 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-```
-
-Unter Windows wird die Umgebung in PowerShell mit `.venv\Scripts\Activate.ps1`
-aktiviert.
-
-```bash
-python -m pytest
-ruff check .
-ruff format --check .
-```
-
-Die Tests prüfen Modelle, Einrichtung, Optionen, Sensoren, Energie-Dashboard,
-Aktion, Genauigkeitsmessung, Großverbraucher, Feiertage, Leistungsgrenze,
-Reparaturhinweise, Speichermigration und Diagnosedaten. Statistik- und
-Wetterabfragen werden zusätzlich gegen einen echten Recorder getestet.
-Die Abdeckung (`python -m pytest --cov`) muss mindestens 90 % betragen.
-
-## Validierung
-
-`.github/workflows/validate.yaml` führt bei Pushes auf `main`, Pull Requests
-sowie auf manuelle Anforderung drei Prüfungen aus:
-
-- **hassfest:** Validierung der Home-Assistant-Integrationsmetadaten.
-- **HACS:** Validierung des Repositorys als Integration.
-- **Lint and tests:** Ruff und Pytest.
-
-hassfest und HACS laufen nur auf GitHub; fehlende Repository-Metadaten
-(Beschreibung, Topics) müssen dort ergänzt werden.
-
-### Icon
-
-Das Integrations-Icon liegt nach den
-[Home-Assistant-Branding-Vorgaben](https://developers.home-assistant.io/docs/creating_integration_file_structure/#brand-images-in-custom-integrations)
-in `custom_components/ai_energy_forecast_engine/brand/` (`icon.png` 256×256,
-`icon@2x.png` 512×512). Die Vorlage ist `assets/icon.svg`; nach Änderungen neu
-rendern:
-
-```bash
-B=custom_components/ai_energy_forecast_engine/brand
-rsvg-convert -w 256 -h 256 assets/icon.svg -o $B/icon.png
-rsvg-convert -w 512 -h 512 assets/icon.svg -o $B/icon@2x.png
-```
-
-## Verteilung über HACS
-
-Nach erfolgreicher Validierung:
-
-1. Release erstellen, auf `main` mit sauberem Arbeitsverzeichnis:
-   ```bash
-   python scripts/release.py patch --push   # oder minor, major, current, X.Y.Z
-   ```
-   Das Skript erhöht die Version in `manifest.json`, committet `Release vX.Y.Z`,
-   setzt den Tag `vX.Y.Z` und pusht beides. Der Tag-Push startet den Workflow
-   `.github/workflows/release.yaml`. Er prüft, ob Tag und Manifest-Version
-   übereinstimmen, und erstellt das GitHub-Release mit generierten Release Notes.
-   Ohne `--push` passiert alles nur lokal. Ein ZIP-Anhang ist bei dieser
-   Struktur nicht notwendig.
-3. Das öffentliche Repository in HACS als benutzerdefiniertes Repository
-   der Kategorie **Integration** hinzufügen und herunterladen.
-4. Home Assistant neu starten und die Integration unter
-   *Einstellungen → Geräte & Dienste → Integration hinzufügen* einrichten.
-
-Das Hochladen auf GitHub führt nicht automatisch zu einer Aufnahme in den
-HACS-Standardkatalog. Dafür ist später eine gesonderte Aufnahme nach den
-[HACS-Vorgaben](https://www.hacs.xyz/docs/publish/include/) erforderlich.
-
-Als Mindestversion ist in `hacs.json` Home Assistant 2026.10.0 eingetragen,
-die älteste getestete Version. Laufzeitabhängigkeiten gibt es keine.
+Fehler und Vorschläge bitte als
+[Issue](https://github.com/bmhorn/ai_energy_forecast_engine/issues) melden.
+Eine Diagnosedatei im Anhang hilft bei der Analyse.
 
 ## Datenschutz
 
-Die Integration arbeitet lokal. Nur wenn **Open-Meteo** aktiviert ist, fragt
-sie stündlich und einmal täglich für das Training `api.open-meteo.com` ab.
-Übertragen wird dabei nur der Standort aus den Home-Assistant-Einstellungen,
-gerundet auf zwei Nachkommastellen (etwa 1 km); keine Energiedaten. Open-Meteo
-ist für nicht-kommerzielle Nutzung kostenlos und braucht kein Konto, siehe
+Ohne Open-Meteo arbeitet die Integration vollständig lokal.
+
+Mit Open-Meteo fragt sie stündlich und beim täglichen Training
+`api.open-meteo.com` ab. Dabei wird nur der Standort aus den
+Home-Assistant-Einstellungen übertragen, auf etwa 1 km gerundet. Energiedaten
+werden nicht übertragen. Open-Meteo ist für nicht-kommerzielle Nutzung
+kostenlos und braucht kein Konto, siehe die
 [Nutzungsbedingungen](https://open-meteo.com/en/terms). Die Wetterdaten
-stehen unter CC BY 4.0 (Quelle: Open-Meteo.com).
+stehen unter CC BY 4.0 (Quelle: [Open-Meteo.com](https://open-meteo.com/)).
 
-## Dokumentation
+## Mitwirken
 
-- [Home Assistant: Integrationsmanifest](https://developers.home-assistant.io/docs/creating_integration_manifest/)
-- [HACS: Allgemeine Anforderungen](https://www.hacs.xyz/docs/publish/start/)
-- [HACS: Integrationen](https://www.hacs.xyz/docs/publish/integration/)
+Hinweise zur Entwicklungsumgebung, zu den Tests und zu Releases stehen in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Lizenz
 
-MIT, siehe [LICENSE](LICENSE).
+[MIT](LICENSE)

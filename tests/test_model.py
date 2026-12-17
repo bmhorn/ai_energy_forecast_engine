@@ -110,18 +110,36 @@ def test_pv_limit_skips_capped_hours_and_clips_forecast() -> None:
     hours, pv, _ = _data(30)
     limit = 3000.0
     capped = [min(value, limit) for value in pv]
-    result = train("pv", hours, capped, BERLIN, limit_wh=limit)
+    result = train("pv", hours, capped, BERLIN, [limit] * len(hours))
     assert result.metrics["capped_hours"] > 0
-    assert result.model["limit_wh"] == limit
+    assert result.metrics["selected"] == "ridge"
 
-    # Without the limit the model would learn the flat top; with it, the
-    # unclipped forecast is higher than the cap and gets clipped exactly.
-    unlimited = train("pv", hours, capped, BERLIN).model
     noon = HourInput(datetime(2026, 5, 1, 11, tzinfo=UTC), 0.0, 15)
-    (clipped,) = predict(result.model, [noon], BERLIN)
+    (clipped,) = predict(result.model, [noon], BERLIN, [limit])
     assert clipped == limit
-    raw = dict(result.model, limit_wh=None)
-    assert predict(raw, [noon], BERLIN)[0] > predict(unlimited, [noon], BERLIN)[0]
+    # Learned without the capped hours, the model is closer to the real
+    # clear-sky potential than one trained on the flat top.
+    true_potential = 5000 * clear_sky_index(BERLIN, noon.start)
+    unlimited = train("pv", hours, capped, BERLIN).model
+    (aware,) = predict(result.model, [noon], BERLIN)
+    (naive,) = predict(unlimited, [noon], BERLIN)
+    assert abs(aware - true_potential) < abs(naive - true_potential)
+
+
+def test_pv_limit_can_change_per_hour() -> None:
+    hours, pv, _ = _data(30)
+    # Feed-in limit of 2000 Wh only in the second half of the period.
+    limits = [None if i < len(hours) // 2 else 2000.0 for i in range(len(hours))]
+    capped = [
+        value if limit is None else min(value, limit)
+        for value, limit in zip(pv, limits, strict=True)
+    ]
+    result = train("pv", hours, capped, BERLIN, limits)
+    assert result.metrics["capped_hours"] > 0
+    assert result.metrics["selected"] == "ridge"
+    noon = HourInput(datetime(2026, 5, 1, 11, tzinfo=UTC), 0.0, 15)
+    assert predict(result.model, [noon], BERLIN)[0] > 3000
+    assert predict(result.model, [noon], BERLIN, [None])[0] > 3000
 
 
 def test_day_off_uses_weekend_profile() -> None:

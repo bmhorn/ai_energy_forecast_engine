@@ -11,6 +11,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.ai_energy_forecast_engine.const import (
     CONF_PV_ENTITY,
+    CONF_PV_LIMIT_ENTITY,
     CONF_WEATHER_ENTITY,
     DOMAIN,
 )
@@ -109,3 +110,41 @@ async def test_weather_history_from_recorder(
         pytest.approx(0.8),
         pytest.approx(15.0),
     )
+
+
+async def test_power_history_from_statistics_and_states(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Hourly limits come from long-term means, gaps from the state history."""
+    async_import_statistics(
+        hass,
+        {
+            "mean_type": StatisticMeanType.ARITHMETIC,
+            "has_sum": False,
+            "name": None,
+            "source": "recorder",
+            "statistic_id": "sensor.feed_in_limit",
+            "unit_class": "power",
+            "unit_of_measurement": "kW",
+        },
+        [
+            {"start": START, "mean": 3.0, "min": 3.0, "max": 3.0},
+            {"start": START + timedelta(hours=1), "mean": 2.5, "min": 2.0, "max": 3.0},
+        ],
+    )
+    freezer.move_to(START + timedelta(hours=2, minutes=5))
+    hass.states.async_set("sensor.feed_in_limit", "1200", {"unit_of_measurement": "W"})
+    await async_wait_recording_done(hass)
+    freezer.move_to(START + timedelta(hours=5))
+
+    coordinator = _coordinator(
+        hass,
+        {CONF_PV_ENTITY: PV_ENTITY, CONF_PV_LIMIT_ENTITY: "sensor.feed_in_limit"},
+    )
+    history = await coordinator._async_power_history(
+        "sensor.feed_in_limit", START, START + timedelta(hours=4)
+    )
+    assert history[START] == pytest.approx(3000)
+    assert history[START + timedelta(hours=1)] == pytest.approx(2500)
+    assert history[START + timedelta(hours=2)] == pytest.approx(1200)
+    assert history[START + timedelta(hours=3)] == pytest.approx(1200)

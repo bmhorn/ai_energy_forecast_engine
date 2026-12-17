@@ -10,6 +10,7 @@ from custom_components.ai_energy_forecast_engine.const import (
     CONF_EXCLUDED_ENTITIES,
     CONF_PV_ENTITY,
     CONF_PV_LIMIT,
+    CONF_PV_LIMIT_ENTITY,
     CONF_WEATHER_ENTITY,
     CONF_WORKDAY_ENTITY,
     DOMAIN,
@@ -33,6 +34,8 @@ SETUP = "custom_components.ai_energy_forecast_engine.async_setup_entry"
 def energy_states(hass: HomeAssistant) -> None:
     add_energy_states(hass, PV_ENTITY, CONSUMPTION_ENTITY, WALLBOX_ENTITY)
     hass.states.async_set("sensor.power_no_statistics", "5", {"device_class": "energy"})
+    hass.states.async_set("number.limit_percent", "70", {"unit_of_measurement": "%"})
+    hass.states.async_set("number.limit_kw", "5", {"unit_of_measurement": "kW"})
 
 
 async def _start(hass: HomeAssistant) -> str:
@@ -52,8 +55,10 @@ async def test_user_flow(hass: HomeAssistant) -> None:
                 CONF_PV_ENTITY: PV_ENTITY,
                 CONF_CONSUMPTION_ENTITY: CONSUMPTION_ENTITY,
                 CONF_WEATHER_ENTITY: "weather.home",
+                "grid": {},
                 "advanced": {
                     CONF_PV_LIMIT: 7000,
+                    CONF_PV_LIMIT_ENTITY: "number.limit_kw",
                     CONF_EXCLUDED_ENTITIES: [WALLBOX_ENTITY],
                     CONF_WORKDAY_ENTITY: WORKDAY_ENTITY,
                 },
@@ -66,6 +71,7 @@ async def test_user_flow(hass: HomeAssistant) -> None:
         CONF_CONSUMPTION_ENTITY: CONSUMPTION_ENTITY,
         CONF_WEATHER_ENTITY: "weather.home",
         CONF_PV_LIMIT: 7000,
+        CONF_PV_LIMIT_ENTITY: "number.limit_kw",
         CONF_EXCLUDED_ENTITIES: [WALLBOX_ENTITY],
         CONF_WORKDAY_ENTITY: WORKDAY_ENTITY,
     }
@@ -101,6 +107,20 @@ async def test_user_flow(hass: HomeAssistant) -> None:
             },
             {"base": "limit_without_pv"},
         ),
+        (
+            {
+                CONF_PV_ENTITY: PV_ENTITY,
+                "advanced": {CONF_PV_LIMIT_ENTITY: "number.missing"},
+            },
+            {"base": "limit_entity_not_found"},
+        ),
+        (
+            {
+                CONF_PV_ENTITY: PV_ENTITY,
+                "advanced": {CONF_PV_LIMIT_ENTITY: "number.limit_percent"},
+            },
+            {"base": "limit_entity_unit"},
+        ),
     ],
 )
 async def test_user_flow_errors(
@@ -108,7 +128,7 @@ async def test_user_flow_errors(
 ) -> None:
     flow_id = await _start(hass)
     result = await hass.config_entries.flow.async_configure(
-        flow_id, {"advanced": {}, **user_input}
+        flow_id, {"grid": {}, "advanced": {}, **user_input}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == errors
@@ -124,7 +144,7 @@ async def test_options_flow_replaces_configuration(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"advanced": {}}
+        result["flow_id"], {"grid": {}, "advanced": {}}
     )
     assert result["errors"] == {"base": "no_target"}
 
@@ -133,6 +153,7 @@ async def test_options_flow_replaces_configuration(hass: HomeAssistant) -> None:
             result["flow_id"],
             {
                 CONF_CONSUMPTION_ENTITY: CONSUMPTION_ENTITY,
+                "grid": {},
                 "advanced": {CONF_WORKDAY_ENTITY: WORKDAY_ENTITY},
             },
         )

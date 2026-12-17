@@ -17,7 +17,14 @@ from homeassistant.components.weather import (
     ATTR_WEATHER_TEMPERATURE_UNIT,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfEnergy, UnitOfTemperature
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
@@ -25,14 +32,19 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import TemperatureConverter
+from homeassistant.util.unit_conversion import PowerConverter, TemperatureConverter
 
 from .const import (
+    CONF_BATTERY_CHARGE_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_EXCLUDED_ENTITIES,
+    CONF_GRID_EXPORT_ENTITY,
+    CONF_GRID_IMPORT_ENTITY,
     CONF_OPEN_METEO,
     CONF_PV_ENTITY,
     CONF_PV_LIMIT,
+    CONF_PV_LIMIT_ENTITY,
     CONF_WEATHER_ENTITY,
     CONF_WORKDAY_ENTITY,
     DAY_AHEAD_KEEP_DAYS,
@@ -141,6 +153,18 @@ def _float(value: Any) -> float | None:
         return None
 
 
+def power_in_watts(state: State | None) -> float | None:
+    """Return a power state in W, or None if it is unknown or not a power."""
+    if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None
+    if (value := _float(state.state)) is None:
+        return None
+    unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or UnitOfPower.WATT
+    if unit not in PowerConverter.VALID_UNITS:
+        return None
+    return PowerConverter.convert(value, unit, UnitOfPower.WATT)
+
+
 def to_celsius(value: Any, unit: str | None) -> float | None:
     """Convert a temperature in ``unit`` (°C, °F or K) to °C."""
     if (number := _float(value)) is None:
@@ -221,15 +245,47 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
 
     @property
     def targets(self) -> dict[str, str]:
-        """Return the configured targets mapped to their energy entity."""
+        """Return the configured targets mapped to their main energy entity.
+
+        With the grid balance, consumption is represented by the grid import.
+        """
         config = self.config
+        result = {}
+        if pv := config.get(CONF_PV_ENTITY):
+            result[TARGET_PV] = pv
+        if consumption := (
+            config.get(CONF_CONSUMPTION_ENTITY) or config.get(CONF_GRID_IMPORT_ENTITY)
+        ):
+            result[TARGET_CONSUMPTION] = consumption
+        return result
+
+    @property
+    def grid_balance(self) -> dict[str, list[str]] | None:
+        """Return the meters that add up to the consumption, or None.
+
+        Consumption = grid import + PV + battery discharge
+                      - grid export - battery charge.
+        """
+        config = self.config
+        if config.get(CONF_CONSUMPTION_ENTITY) or not (
+            config.get(CONF_GRID_IMPORT_ENTITY) and config.get(CONF_PV_ENTITY)
+        ):
+            return None
         return {
-            target: config[key]
-            for target, key in (
-                (TARGET_PV, CONF_PV_ENTITY),
-                (TARGET_CONSUMPTION, CONF_CONSUMPTION_ENTITY),
-            )
-            if config.get(key)
+            "add": [
+                config[key]
+                for key in (
+                    CONF_GRID_IMPORT_ENTITY,
+                    CONF_PV_ENTITY,
+                    CONF_BATTERY_DISCHARGE_ENTITY,
+                )
+                if config.get(key)
+            ],
+            "subtract": [
+                config[key]
+                for key in (CONF_GRID_EXPORT_ENTITY, CONF_BATTERY_CHARGE_ENTITY)
+                if config.get(key)
+            ],
         }
 
     @property
@@ -244,9 +300,26 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
 
     @property
     def pv_limit_wh(self) -> float | None:
-        """Return the maximum PV energy per hour (W limit for one hour)."""
+        """Return the fixed PV limit as energy per hour (W for one hour)."""
         limit = self.config.get(CONF_PV_LIMIT)
         return float(limit) if limit else None
+
+    @property
+    def pv_limit_entity(self) -> str | None:
+        """Return the entity that holds the current PV power limit."""
+        return self.config.get(CONF_PV_LIMIT_ENTITY) or None
+
+    def current_pv_limit_wh(self) -> float | None:
+        """Return the PV limit to apply to the forecast.
+
+        The future limit is unknown, so the entity's current value is used;
+        the fixed value is the fallback while the entity has no valid state.
+        """
+        if entity_id := self.pv_limit_entity:
+            limit = power_in_watts(self.hass.states.get(entity_id))
+            if limit is not None:
+                return limit
+        return self.pv_limit_wh
 
     @property
     def excluded_entities(self) -> list[str]:
@@ -266,7 +339,9 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             "weather": self.weather_entity,
             "open_meteo": self.use_open_meteo,
             "pv_limit_wh": self.pv_limit_wh,
+            "pv_limit_entity": self.pv_limit_entity,
             "excluded": self.excluded_entities,
+            "grid_balance": self.grid_balance,
             "workday": self.workday_entity,
         }
 
@@ -331,8 +406,9 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         forecasts: dict[str, list[float]] = {}
         for target in self.targets:
             if model := self.stored["models"].get(target):
+                limit = self.current_pv_limit_wh() if target == TARGET_PV else None
                 forecasts[target] = await self.hass.async_add_executor_job(
-                    predict, model, inputs, self.location
+                    predict, model, inputs, self.location, [limit] * len(inputs)
                 )
 
         self._remember_day_ahead(today + timedelta(days=1), horizon, forecasts)
@@ -392,7 +468,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                 inputs,
                 [energy[h] for h in hours],
                 self.location,
-                self.pv_limit_wh if target == TARGET_PV else None,
+                await self._async_pv_limits(hours) if target == TARGET_PV else None,
             )
             models[target] = result.model
             metrics[target] = result.metrics
@@ -433,6 +509,59 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     # Energy history
     # ------------------------------------------------------------------ #
 
+    async def _async_pv_limits(self, hours: list[datetime]) -> list[float | None]:
+        """Return the PV limit (Wh) that applied in each hour."""
+        fixed = self.pv_limit_wh
+        if not hours or not (entity_id := self.pv_limit_entity):
+            return [fixed] * len(hours)
+        history = await self._async_power_history(
+            entity_id, hours[0], hours[-1] + ONE_HOUR
+        )
+        return [history.get(hour, fixed) for hour in hours]
+
+    async def _async_power_history(
+        self, entity_id: str, start: datetime, end: datetime
+    ) -> dict[datetime, float]:
+        """Return the hourly mean power (W) of an entity.
+
+        Long-term statistics (time-weighted means, kept for years) are used
+        where the entity has them; otherwise the recorder state history fills
+        in with the value valid in the middle of each hour.
+        """
+        stats = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            start,
+            end,
+            {entity_id},
+            "hour",
+            {"power": UnitOfPower.WATT},
+            {"mean"},
+        )
+        result: dict[datetime, float] = {
+            dt_util.utc_from_timestamp(row["start"]): row["mean"]
+            for row in stats.get(entity_id, [])
+            if row.get("mean") is not None
+        }
+        states = await get_instance(self.hass).async_add_executor_job(
+            history.state_changes_during_period,
+            self.hass,
+            start - ONE_HOUR,
+            end,
+            entity_id,
+        )
+        ordered = sorted(states.get(entity_id, []), key=lambda s: s.last_updated)
+        index = 0
+        current: float | None = None
+        for hour in hours_between(start, end):
+            middle = hour + timedelta(minutes=30)
+            while index < len(ordered) and ordered[index].last_updated <= middle:
+                current = power_in_watts(ordered[index])
+                index += 1
+            if current is not None:
+                result.setdefault(hour, current)
+        return result
+
     async def _async_target_history(
         self, target: str, entity_id: str, start: datetime, end: datetime
     ) -> dict[datetime, float]:
@@ -442,7 +571,10 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         ...) are subtracted: their usage is driven by decisions, not by time
         and weather, and would spoil the forecast of the base load.
         """
-        energy = await self._async_energy_history(entity_id, start, end)
+        if target == TARGET_CONSUMPTION and (balance := self.grid_balance):
+            energy = await self._async_balance_history(balance, start, end)
+        else:
+            energy = await self._async_energy_history(entity_id, start, end)
         if target != TARGET_CONSUMPTION:
             return energy
         for excluded in self.excluded_entities:
@@ -450,6 +582,26 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             for hour, value in energy.items():
                 energy[hour] = max(0.0, value - used.get(hour, 0.0))
         return energy
+
+    async def _async_balance_history(
+        self, balance: dict[str, list[str]], start: datetime, end: datetime
+    ) -> dict[datetime, float]:
+        """Return the household consumption from the grid balance (Wh).
+
+        Hourly statistics of all meters cover the same hours, so the balance
+        is free of the timing offsets a template sensor would have. Hours in
+        which a meter has no value are skipped rather than guessed.
+        """
+        meters = [*balance["add"], *balance["subtract"]]
+        series = await self._async_energy_histories(meters, start, end)
+        hours = set.intersection(*(set(series[meter]) for meter in meters))
+        result: dict[datetime, float] = {}
+        for hour in hours:
+            value = sum(series[m][hour] for m in balance["add"]) - sum(
+                series[m][hour] for m in balance["subtract"]
+            )
+            result[hour] = max(0.0, value)
+        return result
 
     async def _async_days_off(self, hours: list[datetime]) -> dict[date, bool]:
         """Return which local days are days off according to the workday sensor."""
@@ -477,22 +629,31 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         self, entity_id: str, start: datetime, end: datetime
     ) -> dict[datetime, float]:
         """Return the hourly energy (Wh) of an entity from long-term statistics."""
+        return (await self._async_energy_histories([entity_id], start, end))[entity_id]
+
+    async def _async_energy_histories(
+        self, entity_ids: list[str], start: datetime, end: datetime
+    ) -> dict[str, dict[datetime, float]]:
+        """Return the hourly energy (Wh) of several entities in one query."""
         stats = await get_instance(self.hass).async_add_executor_job(
             statistics_during_period,
             self.hass,
             start,
             end,
-            {entity_id},
+            set(entity_ids),
             "hour",
             {"energy": UnitOfEnergy.WATT_HOUR},
             {"change"},
         )
-        result: dict[datetime, float] = {}
-        for row in stats.get(entity_id, []):
-            change = row.get("change")
-            # Negative changes are meter glitches, not real energy flows.
-            if change is not None and change >= 0:
-                result[dt_util.utc_from_timestamp(row["start"])] = change
+        result: dict[str, dict[datetime, float]] = {}
+        for entity_id in entity_ids:
+            hourly: dict[datetime, float] = {}
+            for row in stats.get(entity_id, []):
+                change = row.get("change")
+                # Negative changes are meter glitches, not real energy flows.
+                if change is not None and change >= 0:
+                    hourly[dt_util.utc_from_timestamp(row["start"])] = change
+            result[entity_id] = hourly
         return result
 
     # ------------------------------------------------------------------ #

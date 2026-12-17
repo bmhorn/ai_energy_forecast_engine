@@ -12,6 +12,7 @@ from custom_components.ai_energy_forecast_engine.const import (
     CONF_EXCLUDED_ENTITIES,
     CONF_PV_ENTITY,
     CONF_PV_LIMIT,
+    CONF_PV_LIMIT_ENTITY,
     CONF_WORKDAY_ENTITY,
     DOMAIN,
 )
@@ -142,7 +143,8 @@ async def test_changed_options_trigger_retraining(
 
     coordinator = entry.runtime_data
     assert coordinator.data.trained_at > first
-    assert coordinator.stored["models"]["pv"]["limit_wh"] == 2500
+    assert coordinator.stored["trained_config"]["pv_limit_wh"] == 2500
+    assert max(coordinator.data.hourly["pv"].values()) == pytest.approx(2500)
 
     # A plain reload without changes keeps the trained model.
     freezer.tick(timedelta(minutes=5))
@@ -219,3 +221,27 @@ async def test_storage_migration_from_0_1(
 
     await hass.config_entries.async_unload(entry.entry_id)
     assert hass_storage[f"{DOMAIN}.{entry.entry_id}"]["minor_version"] == 2
+
+
+async def test_pv_limit_entity(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """The entity's current value caps the forecast; kW is converted to W."""
+    freezer.move_to(NOW)
+    hass.states.async_set("number.feed_in_limit", "1.5", {"unit_of_measurement": "kW"})
+    entry = await _setup(
+        hass,
+        {
+            CONF_PV_ENTITY: PV_ENTITY,
+            CONF_PV_LIMIT: 4000,
+            CONF_PV_LIMIT_ENTITY: "number.feed_in_limit",
+        },
+    )
+    coordinator = entry.runtime_data
+    assert max(coordinator.data.hourly["pv"].values()) == pytest.approx(1500)
+
+    # Unavailable entity: the fixed limit is the fallback.
+    hass.states.async_set("number.feed_in_limit", "unavailable")
+    freezer.tick(timedelta(minutes=5))
+    await coordinator.async_refresh()
+    assert max(coordinator.data.hourly["pv"].values()) == pytest.approx(4000)

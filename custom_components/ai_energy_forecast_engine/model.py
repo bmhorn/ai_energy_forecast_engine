@@ -14,9 +14,10 @@ Two model families exist per target (``pv`` and ``consumption``):
 model only if it beats the baseline there. Models are plain dicts so they can
 be stored as JSON.
 
-PV production can be capped (inverter or feed-in limit). With ``limit_wh``
-the capped hours are left out of training, because they do not show what the
-weather would have allowed, and forecasts are clipped to the limit.
+PV production can be capped (inverter or feed-in limit, possibly changing
+over time). With per-hour ``limits`` the capped hours are left out of
+training, because they do not show what the weather would have allowed, and
+forecasts are clipped to the limit of each hour.
 """
 
 from __future__ import annotations
@@ -273,12 +274,15 @@ def _fit_ridge(
 
 
 def predict(
-    model: Mapping[str, Any], hours: Sequence[HourInput], location: Location
+    model: Mapping[str, Any],
+    hours: Sequence[HourInput],
+    location: Location,
+    limits: Sequence[float | None] | None = None,
 ) -> list[float]:
-    """Predict the energy in Wh for each hour."""
+    """Predict the energy in Wh for each hour, clipped at ``limits`` (Wh)."""
     target: Target = model["target"]
     result: list[float] = []
-    for hour in hours:
+    for index, hour in enumerate(hours):
         if model["kind"] == "profile":
             value = model["values"].get(
                 _profile_key(target, hour, location), model["fallback"]
@@ -288,7 +292,7 @@ def predict(
             value = sum(c * f for c, f in zip(model["coef"], features, strict=True))
         if target == "pv" and clear_sky_index(location, hour.start) == 0.0:
             value = 0.0
-        if (limit := model.get("limit_wh")) is not None:
+        if limits is not None and (limit := limits[index]) is not None:
             value = min(value, limit)
         result.append(max(0.0, value))
     return result
@@ -319,20 +323,25 @@ def train(
     hours: Sequence[HourInput],
     values: Sequence[float],
     location: Location,
-    limit_wh: float | None = None,
+    limits: Sequence[float | None] | None = None,
 ) -> TrainResult:
     """Fit baseline and ridge model and return the better one.
 
     ``hours`` must be sorted by start time and aligned with ``values`` (Wh).
-    ``limit_wh`` is the maximum energy per hour (PV only): capped hours are
-    not used for fitting, but the validation includes them and compares the
-    measured value with the forecast clipped at the limit, which is what the
-    forecast will deliver.
+    ``limits`` holds the maximum energy of each hour in Wh (PV only, None
+    where unknown): capped hours are not used for fitting, but the validation
+    includes them and compares the measured value with the forecast clipped
+    at the limit, which is what the forecast will deliver.
     """
     if not hours:
         return TrainResult(None, {"samples": 0, "selected": None})
 
-    usable = [limit_wh is None or value < CAPPED_SHARE * limit_wh for value in values]
+    if limits is None:
+        limits = [None] * len(hours)
+    usable = [
+        limit is None or value < CAPPED_SHARE * limit
+        for value, limit in zip(values, limits, strict=True)
+    ]
     span_days = (hours[-1].start - hours[0].start).total_seconds() / 86400
     metrics: dict[str, Any] = {
         "samples": len(hours),
@@ -341,7 +350,7 @@ def train(
             sum(h.cloud is not None for h in hours) / len(hours), 3
         ),
     }
-    if limit_wh is not None:
+    if any(limit is not None for limit in limits):
         metrics["capped_hours"] = usable.count(False)
 
     def fit(kind: str, end: int) -> dict[str, Any] | None:
@@ -350,10 +359,7 @@ def train(
         if not fit_hours:
             return None
         fitter = _fit_profile if kind == "profile" else _fit_ridge
-        model = fitter(target, fit_hours, fit_values, location)
-        if limit_wh is not None:
-            model["limit_wh"] = limit_wh
-        return model
+        return fitter(target, fit_hours, fit_values, location)
 
     if span_days < MIN_DAYS_FOR_ML:
         metrics["selected"] = "profile"
@@ -371,7 +377,8 @@ def train(
             return None
         if model is None:
             return None
-        return mean_absolute_error(predict(model, val_hours, location), val_values)
+        predicted = predict(model, val_hours, location, limits[idx:])
+        return mean_absolute_error(predicted, val_values)
 
     mae_profile = validate("profile")
     mae_ridge = validate("ridge")
