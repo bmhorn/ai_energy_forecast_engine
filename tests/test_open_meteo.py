@@ -166,21 +166,21 @@ async def test_fallback_to_weather_entity(
 
 
 @pytest.mark.parametrize(
-    ("response", "errors"),
+    ("response", "reason"),
     [
         ({"json": {"hourly": {"time": []}}}, None),
-        ({"exc": aiohttp.ClientError("offline")}, {"base": "open_meteo_unreachable"}),
-        (
-            {"status": 400, "json": {"error": True, "reason": "bad"}},
-            {"base": "open_meteo_unreachable"},
-        ),
+        ({"exc": aiohttp.ClientError("offline")}, "ClientError: offline"),
+        ({"exc": TimeoutError()}, "no answer within 30 seconds"),
+        ({"status": 400, "json": {"error": True, "reason": "bad"}}, "HTTP 400: bad"),
+        ({"status": 503, "text": "<html>down</html>"}, "HTTP 503"),
+        ({"text": "<html>proxy</html>"}, "the answer is not valid JSON"),
     ],
 )
 async def test_config_flow_checks_open_meteo(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     response: dict,
-    errors: dict | None,
+    reason: str | None,
 ) -> None:
     add_energy_states(hass, PV_ENTITY)
     aioclient_mock.get(OPEN_METEO_URL, **response)
@@ -200,9 +200,10 @@ async def test_config_flow_checks_open_meteo(
                 "advanced": {},
             },
         )
-    if errors is None:
+    if reason is None:
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert result["data"][CONF_OPEN_METEO] is True
     else:
         assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == errors
+        assert result["errors"] == {"base": "open_meteo_unreachable"}
+        assert result["description_placeholders"]["reason"] == reason

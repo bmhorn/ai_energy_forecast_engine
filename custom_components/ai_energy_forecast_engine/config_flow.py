@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -48,6 +49,8 @@ from .const import (
     DOMAIN,
 )
 from .open_meteo import OpenMeteoError, async_get_hourly
+
+_LOGGER = logging.getLogger(__name__)
 
 DEFAULT_TITLE = "AI Energy Forecast"
 SECTION_GRID = "grid"
@@ -153,8 +156,8 @@ def _check_energy_entity(hass: HomeAssistant, entity_id: str) -> str | None:
     return None
 
 
-async def _async_check_open_meteo(hass: HomeAssistant) -> bool:
-    """Return whether Open-Meteo answers for this location."""
+async def _async_check_open_meteo(hass: HomeAssistant) -> str | None:
+    """Return why Open-Meteo does not answer for this location, or None."""
     today = dt_util.utcnow().date()
     try:
         await async_get_hourly(
@@ -164,19 +167,24 @@ async def _async_check_open_meteo(hass: HomeAssistant) -> bool:
             today,
             today,
         )
-    except OpenMeteoError:
-        return False
-    return True
+    except OpenMeteoError as err:
+        _LOGGER.warning("Open-Meteo check failed: %s", err)
+        return str(err)
+    return None
 
 
-async def _async_validate(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
+async def _async_validate(
+    hass: HomeAssistant, data: dict[str, Any], placeholders: dict[str, str]
+) -> dict[str, str]:
+    """Check the settings; fills placeholders for the error message."""
     errors = _validate(hass, data)
     if (
         not errors
         and data.get(CONF_OPEN_METEO)
-        and not await _async_check_open_meteo(hass)
+        and (reason := await _async_check_open_meteo(hass))
     ):
         errors["base"] = "open_meteo_unreachable"
+        placeholders["reason"] = reason
     return errors
 
 
@@ -236,13 +244,17 @@ class AiEnergyForecastConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Ask for the energy sensors and the weather entity."""
         errors: dict[str, str] = {}
+        placeholders = {"reason": ""}
         values: dict[str, Any] = {}
         if user_input is not None:
             values = _flatten(user_input)
-            if not (errors := await _async_validate(self.hass, values)):
+            if not (errors := await _async_validate(self.hass, values, placeholders)):
                 return self.async_create_entry(title=DEFAULT_TITLE, data=values)
         return self.async_show_form(
-            step_id="user", data_schema=_schema(values), errors=errors
+            step_id="user",
+            data_schema=_schema(values),
+            errors=errors,
+            description_placeholders=placeholders,
         )
 
     @staticmethod
@@ -260,11 +272,15 @@ class OptionsFlowHandler(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Show the same form as during setup."""
         errors: dict[str, str] = {}
+        placeholders = {"reason": ""}
         values = dict(self.config_entry.options or self.config_entry.data)
         if user_input is not None:
             values = _flatten(user_input)
-            if not (errors := await _async_validate(self.hass, values)):
+            if not (errors := await _async_validate(self.hass, values, placeholders)):
                 return self.async_create_entry(data=values)
         return self.async_show_form(
-            step_id="init", data_schema=_schema(values), errors=errors
+            step_id="init",
+            data_schema=_schema(values),
+            errors=errors,
+            description_placeholders=placeholders,
         )

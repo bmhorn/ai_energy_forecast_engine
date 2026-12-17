@@ -87,11 +87,19 @@ async def async_get_hourly(
             params=request_params(latitude, longitude, start, end),
             timeout=TIMEOUT,
         ) as response:
-            payload = await response.json(content_type=None)
-    except (TimeoutError, aiohttp.ClientError, ValueError) as err:
-        raise OpenMeteoError(str(err) or type(err).__name__) from err
+            status = response.status
+            try:
+                payload = await response.json(content_type=None)
+            except ValueError:
+                payload = None
+    except TimeoutError as err:
+        raise OpenMeteoError("no answer within 30 seconds") from err
+    except aiohttp.ClientError as err:
+        raise OpenMeteoError(f"{type(err).__name__}: {err}") from err
+    if isinstance(payload, dict) and payload.get("error"):
+        raise OpenMeteoError(f"HTTP {status}: {payload.get('reason', 'unknown error')}")
+    if status >= 400:
+        raise OpenMeteoError(f"HTTP {status}")
     if not isinstance(payload, dict):
-        raise OpenMeteoError("unexpected response")
-    if payload.get("error"):
-        raise OpenMeteoError(str(payload.get("reason", "unknown error")))
+        raise OpenMeteoError("the answer is not valid JSON")
     return parse_hourly(payload)
