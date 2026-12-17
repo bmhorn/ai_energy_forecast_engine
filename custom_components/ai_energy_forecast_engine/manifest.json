@@ -1,13 +1,10 @@
 {
   "domain": "ai_energy_forecast_engine",
   "name": "AI Energy Forecast Engine",
-  "codeowners": [
-    "@bmhorn"
-  ],
+  "categories": ["energy.solar_batteries", "energy.meters_monitoring"],
+  "codeowners": ["@bmhorn"],
   "config_flow": true,
-  "dependencies": [
-    "recorder"
-  ],
+  "dependencies": ["recorder"],
   "documentation": "https://github.com/bmhorn/ai_energy_forecast_engine",
   "integration_type": "service",
   "iot_class": "cloud_polling",
