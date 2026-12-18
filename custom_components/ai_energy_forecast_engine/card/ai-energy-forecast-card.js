@@ -9,6 +9,7 @@
  *   type: custom:ai-energy-forecast-card
  *   target: pv            # pv, consumption or both
  *   period: both          # today, tomorrow or both
+ *   battery: true         # optional, adds the battery forecast
  *   device_id: ...        # optional, only with several entries
  *   title: ...            # optional
  *   days: 30              # optional, days of the accuracy chart (7-31)
@@ -64,6 +65,23 @@ const TEXTS = {
     label_device: "Eintrag (nur bei mehreren)",
     label_title: "Titel",
     label_days: "Tage im Genauigkeitsdiagramm",
+    label_battery: "Akkuprognose anzeigen",
+    battery: "Akku",
+    battery_next_hour: "Nächste Stunde",
+    battery_midnight: "Mitternacht",
+    battery_full_at: "Voll um",
+    battery_empty_at: "Leer um",
+    battery_grid_import: "Netzbezug morgen",
+    battery_grid_export: "Einspeisung morgen",
+    battery_soc: "Akkustand",
+    battery_soc_at: "Akkustand um {time}",
+    battery_legend: "Linie: Prognose · Balken: gemessen",
+    battery_not_found: "Keine Akkuprognose eingerichtet. Sie lässt sich unter „Konfigurieren“ der Integration einrichten.",
+    battery_unavailable: "Akkustand oder Kapazität sind gerade unbekannt.",
+    charge: "Laden",
+    discharge: "Entladen",
+    grid_import: "Netzbezug",
+    grid_export: "Einspeisung",
     card_description: "Stündliche Prognose mit Messwerten und Genauigkeit der letzten Tage.",
   },
   en: {
@@ -107,6 +125,23 @@ const TEXTS = {
     label_device: "Entry (only with several)",
     label_title: "Title",
     label_days: "Days in the accuracy chart",
+    label_battery: "Show battery forecast",
+    battery: "Battery",
+    battery_next_hour: "Next hour",
+    battery_midnight: "Midnight",
+    battery_full_at: "Full at",
+    battery_empty_at: "Empty at",
+    battery_grid_import: "Grid import tomorrow",
+    battery_grid_export: "Grid export tomorrow",
+    battery_soc: "State of charge",
+    battery_soc_at: "State of charge at {time}",
+    battery_legend: "Line: forecast · bars: measured",
+    battery_not_found: "No battery forecast set up. It can be added under “Configure” of the integration.",
+    battery_unavailable: "State of charge or capacity are unknown right now.",
+    charge: "Charge",
+    discharge: "Discharge",
+    grid_import: "Grid import",
+    grid_export: "Grid export",
     card_description: "Hourly forecast with measurements and the accuracy of the last days.",
   },
 };
@@ -175,7 +210,11 @@ class AiEnergyForecastCard extends HTMLElement {
         .map((e) => e.translation_key),
     );
     const found = TARGETS.filter((target) => keys.has(`${target}_today`));
-    return { target: found.length === 1 ? found[0] : "both", period: "both" };
+    return {
+      target: found.length === 1 ? found[0] : "both",
+      period: "both",
+      battery: keys.has("battery_soc_next_hour"),
+    };
   }
 
   static getConfigForm() {
@@ -205,6 +244,7 @@ class AiEnergyForecastCard extends HTMLElement {
             ["tomorrow", t.period_tomorrow],
           ]),
         },
+        { name: "battery", selector: { boolean: {} } },
         { name: "device_id", selector: { device: { integration: DOMAIN } } },
         { name: "title", selector: { text: {} } },
         { name: "days", selector: { number: { min: 7, max: 31, mode: "box" } } },
@@ -285,7 +325,7 @@ class AiEnergyForecastCard extends HTMLElement {
     return this._config.period !== "today";
   }
 
-  /** Entity ids of one target by sensor key (today, tomorrow, ...). */
+  /** Entity ids of one target (or "battery") by sensor key (today, ...). */
   _entities(target) {
     const deviceId = this._config.device_id;
     const found = {};
@@ -315,6 +355,53 @@ class AiEnergyForecastCard extends HTMLElement {
         };
       })
       .filter(Boolean);
+  }
+
+  /** States of the battery sensors, null when the card does not show them. */
+  _battery() {
+    if (!this._config.battery) return null;
+    const ids = this._entities("battery");
+    const state = (key) => (ids[key] ? this._hass.states[ids[key]] : undefined);
+    return {
+      found: Boolean(ids.soc_next_hour),
+      next: state("soc_next_hour"),
+      midnight: state("soc_end_of_day"),
+      full: state("full_at"),
+      empty: state("empty_at"),
+      gridImport: state("grid_import_tomorrow"),
+      gridExport: state("grid_export_tomorrow"),
+    };
+  }
+
+  /** Hour starts of the shown days; all targets share the same hours. */
+  _hours(series) {
+    return series
+      .map((s) => this._forecastOf(s))
+      .reduce((a, b) => (b.length > a.length ? b : a), [])
+      .map((h) => h.start);
+  }
+
+  _forecastOf(s) {
+    return [
+      ...(this._showToday ? s.today.attributes.forecast || [] : []),
+      ...(this._showTomorrow ? s.tomorrow?.attributes?.forecast || [] : []),
+    ];
+  }
+
+  /** Time of a timestamp state, with the weekday when it is not today. */
+  _time(state) {
+    const when = state && Date.parse(state.state);
+    if (!Number.isFinite(when)) return "–";
+    const language = this._hass.locale?.language || "en";
+    const timeZone = this._hass.config?.time_zone;
+    const day = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(ms));
+    const sameDay = day(when) === day(Date.now());
+    return new Intl.DateTimeFormat(language, {
+      ...(sameDay ? {} : { weekday: "short" }),
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone,
+    }).format(new Date(when));
   }
 
   _format(value, digits = 1) {
@@ -366,10 +453,12 @@ class AiEnergyForecastCard extends HTMLElement {
     if (!this._config || !this._hass) return;
     const t = texts(this._hass);
     const all = this._series();
+    const battery = this._battery();
     const key = [
       this._width,
       this._hass.themes?.darkMode,
       ...all.flatMap((s) => [s.today, s.tomorrow, s.remaining, s.error].map((x) => x?.last_updated)),
+      ...Object.values(battery || {}).map((x) => x?.last_updated),
     ].join("|");
     if (key === this._renderedKey) return;
     this._renderedKey = key;
@@ -382,7 +471,7 @@ class AiEnergyForecastCard extends HTMLElement {
     } else if (!series.length) {
       body = `<p class="message">${escapeHtml(t.unavailable)}</p>`;
     } else {
-      body = this._bodyHtml(t, series);
+      body = this._bodyHtml(t, series, battery);
     }
 
     const chips = series
@@ -408,6 +497,7 @@ class AiEnergyForecastCard extends HTMLElement {
 
     if (series.length) {
       this._drawHourly(t, series);
+      this._drawBattery(t, series, battery);
       this._drawAccuracy(t, series);
     }
   }
@@ -451,7 +541,7 @@ class AiEnergyForecastCard extends HTMLElement {
     return `<div class="table" style="grid-template-columns: ${template}">${head}${rows}</div>`;
   }
 
-  _bodyHtml(t, series) {
+  _bodyHtml(t, series, battery) {
     const columns = [];
     if (this._showToday) {
       columns.push(
@@ -502,12 +592,41 @@ class AiEnergyForecastCard extends HTMLElement {
         </div>
       </div>
       <div class="chart hourly"></div>
+      ${battery ? this._batteryHtml(t, battery) : ""}
       <div class="section-head">
         <div class="section-title">${escapeHtml(t.accuracy)}</div>
       </div>
       ${this._accuracySummary(t, series)}
       <div class="chart accuracy"></div>
       ${trained ? `<div class="footer">${escapeHtml(trained)}</div>` : ""}`;
+  }
+
+  _batteryHtml(t, battery) {
+    const head = `
+      <div class="section-head">
+        <div class="section-title">${escapeHtml(t.battery)}</div>
+        ${battery.found ? `<div class="legend"><span>${escapeHtml(t.battery_legend)}</span></div>` : ""}
+      </div>`;
+    if (!battery.found) return `${head}<p class="message small">${escapeHtml(t.battery_not_found)}</p>`;
+    if (!battery.next || numeric(battery.next.state) === null) {
+      return `${head}<p class="message small">${escapeHtml(t.battery_unavailable)}</p>`;
+    }
+    const figures = [
+      [t.battery_next_hour, this._percent(numeric(battery.next.state))],
+      [t.battery_midnight, this._percent(numeric(battery.midnight?.state))],
+      [t.battery_full_at, this._time(battery.full)],
+      [t.battery_empty_at, this._time(battery.empty)],
+    ];
+    if (this._showTomorrow) {
+      figures.push(
+        [t.battery_grid_import, this._kwh(numeric(battery.gridImport?.state))],
+        [t.battery_grid_export, this._kwh(numeric(battery.gridExport?.state))],
+      );
+    }
+    const cells = figures
+      .map(([label, value]) => `<div><div class="label">${escapeHtml(label)}</div>${this._cell(value)}</div>`)
+      .join("");
+    return `${head}<div class="figures">${cells}</div><div class="chart battery"></div>`;
   }
 
   _accuracySummary(t, series) {
@@ -624,15 +743,8 @@ class AiEnergyForecastCard extends HTMLElement {
 
   _drawHourly(t, series) {
     const container = this.shadowRoot.querySelector(".chart.hourly");
-    const forecastOf = (s) => [
-      ...(this._showToday ? s.today.attributes.forecast || [] : []),
-      ...(this._showTomorrow ? s.tomorrow?.attributes?.forecast || [] : []),
-    ];
-    // All targets share the same hours; take them from the longest series.
-    const hours = series
-      .map(forecastOf)
-      .reduce((a, b) => (b.length > a.length ? b : a), [])
-      .map((h) => h.start);
+    const forecastOf = (s) => this._forecastOf(s);
+    const hours = this._hours(series);
     if (!hours.length) return;
     const lookup = series.map((s) => ({
       target: s.target,
@@ -653,7 +765,7 @@ class AiEnergyForecastCard extends HTMLElement {
       unit: kwh ? "kWh" : "Wh",
       ariaLabel: `${t.forecast} / ${t.measured}`,
     });
-    const { root, x, y, slotW, pad, plotH, height } = frame;
+    const { root, x, y, slotW } = frame;
 
     // Measured energy as translucent bars, the forecasts as lines on top.
     const withActual = lookup.filter((l) => l.actual.size);
@@ -677,7 +789,36 @@ class AiEnergyForecastCard extends HTMLElement {
       root.append(svg("polyline", { class: `line ${l.target}`, points: points.join(" ") }));
     }
 
-    // Hour labels, day boundary and the current time.
+    this._timeAxis(t, frame, hours);
+
+    this._hover(container, frame, hours.length, (i) => {
+      const start = hours[i];
+      const { date, hour } = localParts(start);
+      const rows = lookup
+        .map((l) => {
+          const name = lookup.length > 1 ? `${t[l.target]} ` : "";
+          const forecast = l.forecast.get(start);
+          const measured = l.actual.get(start);
+          return `
+            <div><i class="dot ${l.target}"></i>${escapeHtml(name + t.forecast)}
+              <b>${this._energy(forecast)}</b></div>
+            ${
+              measured === undefined
+                ? ""
+                : `<div><i class="dot ${l.target} measured"></i>${escapeHtml(name + t.measured)}
+                    <b>${this._energy(measured)}</b></div>`
+            }`;
+        })
+        .join("");
+      return `
+        <div class="tip-title">${escapeHtml(this._dateLabel(date, { weekday: "short" }))}
+          ${hour}:00–${(hour + 1) % 24}:00</div>${rows}`;
+    });
+  }
+
+  /** Hour labels, day boundaries and the current time of an hourly chart. */
+  _timeAxis(t, frame, hours) {
+    const { root, x, slotW, pad, plotH, height } = frame;
     const narrow = frame.width / hours.length < 8;
     let lastDate = null;
     hours.forEach((start, i) => {
@@ -713,29 +854,84 @@ class AiEnergyForecastCard extends HTMLElement {
         svg("text", { class: "axis now-label", x: nowX, y: pad.top - 4, "text-anchor": "middle" }, t.now),
       );
     }
+  }
 
+  /**
+   * State of charge on the hours of the energy chart. Both the simulation
+   * and the measurement give the state at the end of an hour, so the line
+   * runs through the slot ends; the measured bars fill their hour.
+   */
+  _drawBattery(t, series, battery) {
+    const container = this.shadowRoot.querySelector(".chart.battery");
+    if (!container) return;
+    const hours = this._hours(series);
+    if (!hours.length) return;
+    const index = new Map(hours.map((start, i) => [start, i]));
+    const forecast = (battery.next.attributes.forecast || []).filter((h) => index.has(h.start));
+    const actual = (this._showToday ? battery.next.attributes.actual || [] : []).filter((h) =>
+      index.has(h.start),
+    );
+    const frame = this._frame(container, {
+      slots: hours.length,
+      max: 100,
+      unit: "%",
+      ariaLabel: t.battery_soc,
+    });
+    const { root, x, y, slotW, pad, plotH } = frame;
+    const barW = Math.max(1, slotW - 2);
+    for (const h of actual) {
+      const top = y(h.soc);
+      root.append(
+        svg("path", {
+          class: "bar battery measured",
+          d: barPath(x(index.get(h.start)) + 1, top, barW, pad.top + plotH - top),
+        }),
+      );
+    }
+    const points = forecast.map((h) => `${x(index.get(h.start) + 1)},${y(h.soc)}`);
+    // Start the line where the measurement ends.
+    const last = actual[actual.length - 1];
+    if (last && forecast.length && index.get(forecast[0].start) === index.get(last.start) + 1) {
+      points.unshift(`${x(index.get(forecast[0].start))},${y(last.soc)}`);
+    }
+    root.append(svg("polyline", { class: "line battery", points: points.join(" ") }));
+    this._timeAxis(t, frame, hours);
+
+    const forecastAt = new Map(forecast.map((h) => [h.start, h]));
+    const actualAt = new Map(actual.map((h) => [h.start, h]));
     this._hover(container, frame, hours.length, (i) => {
       const start = hours[i];
+      const planned = forecastAt.get(start);
+      const measured = actualAt.get(start);
+      if (!planned && !measured) return null;
       const { date, hour } = localParts(start);
-      const rows = lookup
-        .map((l) => {
-          const name = lookup.length > 1 ? `${t[l.target]} ` : "";
-          const forecast = l.forecast.get(start);
-          const measured = l.actual.get(start);
-          return `
-            <div><i class="dot ${l.target}"></i>${escapeHtml(name + t.forecast)}
-              <b>${this._energy(forecast)}</b></div>
-            ${
-              measured === undefined
-                ? ""
-                : `<div><i class="dot ${l.target} measured"></i>${escapeHtml(name + t.measured)}
-                    <b>${this._energy(measured)}</b></div>`
-            }`;
-        })
-        .join("");
+      const end = `${(hour + 1) % 24}:00`;
+      const flows = planned
+        ? [
+            [t.charge, planned.charge_wh],
+            [t.discharge, planned.discharge_wh],
+            [t.grid_import, planned.grid_import_wh],
+            [t.grid_export, planned.grid_export_wh],
+          ]
+            .filter(([, wh]) => wh > 0)
+            .map(([label, wh]) => `<div class="indent">${escapeHtml(label)} <b>${this._energy(wh)}</b></div>`)
+            .join("")
+        : "";
       return `
         <div class="tip-title">${escapeHtml(this._dateLabel(date, { weekday: "short" }))}
-          ${hour}:00–${(hour + 1) % 24}:00</div>${rows}`;
+          ${hour}:00–${end}</div>
+        ${
+          measured
+            ? `<div><i class="dot battery measured"></i>${escapeHtml(fill(t.battery_soc_at, { time: end }))}
+                <b>${this._percent(measured.soc)}</b></div>`
+            : ""
+        }
+        ${
+          planned
+            ? `<div><i class="dot battery"></i>${escapeHtml(t.forecast)} ${escapeHtml(end)}
+                <b>${this._percent(planned.soc)}</b></div>${flows}`
+            : ""
+        }`;
     });
   }
 
@@ -806,11 +1002,13 @@ const STYLES = `
   :host {
     --aef-pv: #f47230;
     --aef-consumption: #257de0;
+    --aef-battery: #00b894;
     display: block;
   }
   :host([dark]) {
     --aef-pv: #e76624;
     --aef-consumption: #338ced;
+    --aef-battery: #00a888;
   }
   ha-card { padding: 16px; }
   .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
@@ -820,6 +1018,10 @@ const STYLES = `
     font-size: 0.75rem; padding: 2px 10px; border-radius: 12px; cursor: help;
     color: var(--secondary-text-color); border: 1px solid var(--divider-color);
   }
+  .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px 12px; margin: 8px 0 4px; }
+  .figures .label { font-size: 0.8rem; color: var(--secondary-text-color); }
+  .figures .value { font-size: 1.25rem; font-weight: 500; color: var(--primary-text-color); line-height: 1.3; white-space: nowrap; }
+  .figures .unit { font-size: 0.8rem; font-weight: 400; color: var(--secondary-text-color); margin-left: 3px; }
   .table { display: grid; gap: 4px 12px; align-items: start; margin: 16px 0 8px; }
   .table .label { font-size: 0.8rem; color: var(--secondary-text-color); }
   .table .value { font-size: 1.5rem; font-weight: 500; color: var(--primary-text-color); line-height: 1.3; white-space: nowrap; }
@@ -832,6 +1034,7 @@ const STYLES = `
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
   .dot.pv { background: var(--aef-pv); }
   .dot.consumption { background: var(--aef-consumption); }
+  .dot.battery { background: var(--aef-battery); }
   .dot.measured { opacity: 0.45; }
   .chart { position: relative; margin-top: 8px; touch-action: pan-y; }
   .chart svg { display: block; overflow: visible; }
@@ -841,10 +1044,12 @@ const STYLES = `
   .axis.strong { fill: var(--primary-text-color); font-weight: 500; }
   .bar.pv { fill: var(--aef-pv); }
   .bar.consumption { fill: var(--aef-consumption); }
+  .bar.battery { fill: var(--aef-battery); }
   .bar.measured { opacity: 0.45; }
   .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .line.pv { stroke: var(--aef-pv); }
   .line.consumption { stroke: var(--aef-consumption); }
+  .line.battery { stroke: var(--aef-battery); }
   .now { stroke: var(--primary-text-color); stroke-width: 1; opacity: 0.6; }
   .now-label { fill: var(--primary-text-color); }
   .hover { fill: var(--primary-text-color); opacity: 0.08; pointer-events: none; }
