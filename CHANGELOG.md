@@ -10,6 +10,17 @@ GitHub, which HACS shows in Home Assistant.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+### Added
+
+- Add battery state-of-charge forecast
+
+### Changed
+
+- Let the dashboard card show PV, consumption or both, today or tomorrow
+- Show the battery forecast in the dashboard card
+
 ## [0.5.0] - 2026-12-17
 
 ### Added
@@ -69,7 +80,8 @@ GitHub, which HACS shows in Home Assistant.
   - Storage version 1.2 with migration from 1.1.
   - Tests against the real recorder, coverage gate (90 %) in CI.
 
-[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.3.0...v0.3.1
