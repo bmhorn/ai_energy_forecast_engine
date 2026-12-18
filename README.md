@@ -25,6 +25,9 @@ Neigung oder Modulleistung.
 - **Verbrauch aus der Netzbilanz:** Wer nur einen Zähler am Netzanschluss
   hat, etwa einen Shelly Pro 3EM, bekommt den Hausverbrauch aus Netzbezug,
   Einspeisung, PV und optional Batterie berechnet.
+- **Akku-Prognose:** Aus PV- und Verbrauchsprognose wird der Akkustand für
+  heute und morgen simuliert, mit Zeitpunkt „voll“ bzw. „leer“ und dem
+  erwarteten Netzbezug.
 - **Wetter von Open-Meteo** (kostenlos, ohne Konto) oder von einer
   vorhandenen Wetter-Entität.
 - **Energie-Dashboard:** Die PV-Prognose lässt sich dort direkt als
@@ -112,6 +115,29 @@ entstehen keine Sprünge, wie sie ein Template-Sensor durch zeitlich versetzte
 Zählerstände hätte. Stunden, in denen ein Zähler keinen Wert hat, lässt sie
 aus.
 
+### Akku-Prognose
+
+Im Abschnitt **Akku-Prognose** trägst du deinen Speicher ein. Die Prognose
+braucht den PV-Sensor und einen Verbrauch (Sensor oder Netzbilanz).
+
+| Feld | Beschreibung |
+| --- | --- |
+| Akkustand | Sensor mit dem aktuellen Ladestand in %. Pflicht. |
+| Kapazität (Entität) | Entität mit der nutzbaren Gesamtkapazität in Wh oder kWh (ohne Einheit gilt kWh). |
+| Kapazität (fest) | Nutzbare Kapazität in kWh, falls es keine Entität gibt oder sie keinen gültigen Wert hat. Eine der beiden Kapazitäten ist Pflicht. |
+| Minimaler Ladestand | Optional: Entität mit der Entladegrenze bzw. Reserve in %. Ohne Angabe 0 %. |
+| Maximaler Ladestand | Optional: Entität mit der Ladegrenze in %. Ohne Angabe 100 %. |
+| Maximale Lade-/Entladeleistung | Optional: in W. Ohne Angabe unbegrenzt. |
+| Wirkungsgrad | Optional: Wirkungsgrad für Laden und Entladen zusammen, Standard 90 %. |
+
+Der Akku wird nicht gelernt, sondern simuliert: Stunde für Stunde lädt der
+PV-Überschuss ihn auf, der Fehlbetrag entlädt ihn, jeweils innerhalb von
+minimalem und maximalem Ladestand. Startwert ist der aktuelle Akkustand, die
+Simulation läuft alle 5 Minuten neu. Angenommen wird der übliche
+Eigenverbrauchsbetrieb. Lädt dein Speicher zusätzlich aus dem Netz (etwa bei
+dynamischem Stromtarif) oder sind Großverbraucher aus der
+Verbrauchsprognose herausgerechnet, weicht die Prognose entsprechend ab.
+
 ### Erweiterte Einstellungen
 
 Im Abschnitt **Erweitert** stehen diese optionalen Felder:
@@ -180,6 +206,37 @@ history:
     wape_percent: 14.2
     forecast_kwh: 9.8
     actual_kwh: 10.4
+```
+
+### Akku-Sensoren
+
+Mit eingerichteter Akku-Prognose kommen diese Sensoren hinzu:
+
+| Sensor | Einheit | Bedeutung |
+| --- | --- | --- |
+| Akkustand Prognose nächste Stunde | % | Erwarteter Akkustand am Ende der nächsten Stunde. |
+| Akkustand Prognose Mitternacht | % | Erwarteter Akkustand heute um 24 Uhr. |
+| Akku voll um | Zeitpunkt | Wann der Akku voraussichtlich den maximalen Ladestand erreicht (heute oder morgen), sonst unbekannt. |
+| Akku leer um | Zeitpunkt | Wann der Akku voraussichtlich den minimalen Ladestand erreicht, sonst unbekannt. |
+| Netzbezug Prognose morgen | kWh | Erwarteter Strombezug aus dem Netz morgen, nach Abzug dessen, was der Akku liefert. |
+| Einspeisung Prognose morgen | kWh | Erwartete Einspeisung morgen, nach dem Laden des Akkus. |
+
+*Akkustand Prognose nächste Stunde* enthält im Attribut `forecast` die
+Simulation pro Stunde (Akkustand am Ende der Stunde, Laden, Entladen,
+Netzbezug, Einspeisung) und im Attribut `actual` den gemessenen Akkustand am
+Ende der bereits vergangenen Stunden von heute:
+
+```yaml
+forecast:
+  - start: "2026-12-18T12:00:00+01:00"
+    soc: 64.5
+    charge_wh: 310.0
+    discharge_wh: 0.0
+    grid_import_wh: 0.0
+    grid_export_wh: 0.0
+actual:
+  - start: "2026-12-18T11:00:00+01:00"
+    soc: 61.0
 ```
 
 ### Dashboard-Karte

@@ -33,6 +33,28 @@
               "battery_discharge_entity": "Optional: zählender Energiesensor für die aus dem Speicher entnommene Energie."
             }
           },
+          "battery": {
+            "name": "Akku-Prognose",
+            "description": "Simuliert den Akkustand für heute und morgen aus PV- und Verbrauchsprognose, ausgehend vom aktuellen Akkustand. Angenommen wird der übliche Eigenverbrauchsbetrieb: laden bei Überschuss, entladen bei Bedarf. Benötigt PV und Verbrauch (Sensor oder Netzbilanz).",
+            "data": {
+              "battery_soc_entity": "Akkustand",
+              "battery_capacity_entity": "Kapazität (Entität)",
+              "battery_capacity_kwh": "Kapazität (fest)",
+              "battery_min_soc_entity": "Minimaler Ladestand",
+              "battery_max_soc_entity": "Maximaler Ladestand",
+              "battery_power_w": "Maximale Lade-/Entladeleistung",
+              "battery_efficiency": "Wirkungsgrad"
+            },
+            "data_description": {
+              "battery_soc_entity": "Sensor mit dem aktuellen Ladestand in %.",
+              "battery_capacity_entity": "Entität mit der nutzbaren Gesamtkapazität (Wh oder kWh; ohne Einheit gilt kWh). Hat sie keinen gültigen Wert, gilt die feste Kapazität.",
+              "battery_capacity_kwh": "Nutzbare Gesamtkapazität des Speichers, falls keine Entität dafür existiert.",
+              "battery_min_soc_entity": "Optional: Entität mit dem minimalen Ladestand (Entladegrenze/Reserve) in %. Ohne Angabe gilt 0 %.",
+              "battery_max_soc_entity": "Optional: Entität mit dem maximalen Ladestand (Ladegrenze) in %. Ohne Angabe gilt 100 %.",
+              "battery_power_w": "Optional: höchste Lade- bzw. Entladeleistung des Speichers. Ohne Angabe unbegrenzt.",
+              "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %)."
+            }
+          },
           "advanced": {
             "name": "Erweitert",
             "description": "Optionale Einstellungen für genauere Prognosen.",
@@ -65,7 +87,13 @@
       "consumption_twice": "Bitte entweder einen Verbrauchssensor oder die Netzbilanz verwenden, nicht beides.",
       "grid_without_import": "Für die Netzbilanz wird der Netzbezug benötigt.",
       "grid_without_pv": "Für die Netzbilanz wird der PV-Sensor benötigt.",
-      "grid_no_statistics": "Mindestens ein Zähler der Netzbilanz erzeugt keine Langzeitstatistik (state_class „total“ oder „total_increasing“)."
+      "grid_no_statistics": "Mindestens ein Zähler der Netzbilanz erzeugt keine Langzeitstatistik (state_class „total“ oder „total_increasing“).",
+      "battery_without_soc": "Für die Akku-Prognose wird der Akkustand-Sensor benötigt.",
+      "battery_needs_forecasts": "Die Akku-Prognose braucht sowohl den PV-Sensor als auch einen Verbrauch (Verbrauchssensor oder Netzbilanz).",
+      "battery_soc_invalid": "Der Akkustand-Sensor wurde nicht gefunden oder liefert keinen Wert in %.",
+      "battery_without_capacity": "Bitte die Kapazität des Akkus angeben, als Entität oder als festen Wert.",
+      "battery_capacity_invalid": "Die Kapazitäts-Entität wurde nicht gefunden oder liefert keine Energie (Wh oder kWh).",
+      "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %."
     }
   },
   "options": {
@@ -101,6 +129,28 @@
               "battery_discharge_entity": "Optional: zählender Energiesensor für die aus dem Speicher entnommene Energie."
             }
           },
+          "battery": {
+            "name": "Akku-Prognose",
+            "description": "Simuliert den Akkustand für heute und morgen aus PV- und Verbrauchsprognose, ausgehend vom aktuellen Akkustand. Angenommen wird der übliche Eigenverbrauchsbetrieb: laden bei Überschuss, entladen bei Bedarf. Benötigt PV und Verbrauch (Sensor oder Netzbilanz).",
+            "data": {
+              "battery_soc_entity": "Akkustand",
+              "battery_capacity_entity": "Kapazität (Entität)",
+              "battery_capacity_kwh": "Kapazität (fest)",
+              "battery_min_soc_entity": "Minimaler Ladestand",
+              "battery_max_soc_entity": "Maximaler Ladestand",
+              "battery_power_w": "Maximale Lade-/Entladeleistung",
+              "battery_efficiency": "Wirkungsgrad"
+            },
+            "data_description": {
+              "battery_soc_entity": "Sensor mit dem aktuellen Ladestand in %.",
+              "battery_capacity_entity": "Entität mit der nutzbaren Gesamtkapazität (Wh oder kWh; ohne Einheit gilt kWh). Hat sie keinen gültigen Wert, gilt die feste Kapazität.",
+              "battery_capacity_kwh": "Nutzbare Gesamtkapazität des Speichers, falls keine Entität dafür existiert.",
+              "battery_min_soc_entity": "Optional: Entität mit dem minimalen Ladestand (Entladegrenze/Reserve) in %. Ohne Angabe gilt 0 %.",
+              "battery_max_soc_entity": "Optional: Entität mit dem maximalen Ladestand (Ladegrenze) in %. Ohne Angabe gilt 100 %.",
+              "battery_power_w": "Optional: höchste Lade- bzw. Entladeleistung des Speichers. Ohne Angabe unbegrenzt.",
+              "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %)."
+            }
+          },
           "advanced": {
             "name": "Erweitert",
             "description": "Optionale Einstellungen für genauere Prognosen.",
@@ -133,7 +183,13 @@
       "consumption_twice": "Bitte entweder einen Verbrauchssensor oder die Netzbilanz verwenden, nicht beides.",
       "grid_without_import": "Für die Netzbilanz wird der Netzbezug benötigt.",
       "grid_without_pv": "Für die Netzbilanz wird der PV-Sensor benötigt.",
-      "grid_no_statistics": "Mindestens ein Zähler der Netzbilanz erzeugt keine Langzeitstatistik (state_class „total“ oder „total_increasing“)."
+      "grid_no_statistics": "Mindestens ein Zähler der Netzbilanz erzeugt keine Langzeitstatistik (state_class „total“ oder „total_increasing“).",
+      "battery_without_soc": "Für die Akku-Prognose wird der Akkustand-Sensor benötigt.",
+      "battery_needs_forecasts": "Die Akku-Prognose braucht sowohl den PV-Sensor als auch einen Verbrauch (Verbrauchssensor oder Netzbilanz).",
+      "battery_soc_invalid": "Der Akkustand-Sensor wurde nicht gefunden oder liefert keinen Wert in %.",
+      "battery_without_capacity": "Bitte die Kapazität des Akkus angeben, als Entität oder als festen Wert.",
+      "battery_capacity_invalid": "Die Kapazitäts-Entität wurde nicht gefunden oder liefert keine Energie (Wh oder kWh).",
+      "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %."
     }
   },
   "entity": {
@@ -179,6 +235,24 @@
       },
       "consumption_error_yesterday_percent": {
         "name": "Verbrauch Prognosefehler gestern (Prozent)"
+      },
+      "battery_soc_next_hour": {
+        "name": "Akkustand Prognose nächste Stunde"
+      },
+      "battery_soc_end_of_day": {
+        "name": "Akkustand Prognose Mitternacht"
+      },
+      "battery_full_at": {
+        "name": "Akku voll um"
+      },
+      "battery_empty_at": {
+        "name": "Akku leer um"
+      },
+      "battery_grid_import_tomorrow": {
+        "name": "Netzbezug Prognose morgen"
+      },
+      "battery_grid_export_tomorrow": {
+        "name": "Einspeisung Prognose morgen"
       }
     }
   },

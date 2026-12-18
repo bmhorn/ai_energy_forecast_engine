@@ -33,6 +33,28 @@
               "battery_discharge_entity": "Optional: cumulative energy sensor of the energy taken from the battery."
             }
           },
+          "battery": {
+            "name": "Battery forecast",
+            "description": "Simulates the state of charge for today and tomorrow from the PV and consumption forecasts, starting at the current state of charge. Assumes the usual self-consumption mode: charge from surplus, discharge on demand. Needs PV and consumption (sensor or grid balance).",
+            "data": {
+              "battery_soc_entity": "State of charge",
+              "battery_capacity_entity": "Capacity (entity)",
+              "battery_capacity_kwh": "Capacity (fixed)",
+              "battery_min_soc_entity": "Minimum state of charge",
+              "battery_max_soc_entity": "Maximum state of charge",
+              "battery_power_w": "Maximum charge/discharge power",
+              "battery_efficiency": "Efficiency"
+            },
+            "data_description": {
+              "battery_soc_entity": "Sensor with the current state of charge in %.",
+              "battery_capacity_entity": "Entity with the usable total capacity (Wh or kWh; without a unit kWh is assumed). While it has no valid value, the fixed capacity applies.",
+              "battery_capacity_kwh": "Usable total capacity of the battery, if no entity provides it.",
+              "battery_min_soc_entity": "Optional: entity with the minimum state of charge (discharge limit/reserve) in %. Defaults to 0 %.",
+              "battery_max_soc_entity": "Optional: entity with the maximum state of charge (charge limit) in %. Defaults to 100 %.",
+              "battery_power_w": "Optional: highest charge or discharge power of the battery. Unlimited if empty.",
+              "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %)."
+            }
+          },
           "advanced": {
             "name": "Advanced",
             "description": "Optional settings for more accurate forecasts.",
@@ -65,7 +87,13 @@
       "consumption_twice": "Use either a consumption sensor or the grid balance, not both.",
       "grid_without_import": "The grid balance needs the grid import.",
       "grid_without_pv": "The grid balance needs the PV sensor.",
-      "grid_no_statistics": "At least one meter of the grid balance does not create long-term statistics (state class \"total\" or \"total_increasing\")."
+      "grid_no_statistics": "At least one meter of the grid balance does not create long-term statistics (state class \"total\" or \"total_increasing\").",
+      "battery_without_soc": "The battery forecast needs the state-of-charge sensor.",
+      "battery_needs_forecasts": "The battery forecast needs both the PV sensor and a consumption (consumption sensor or grid balance).",
+      "battery_soc_invalid": "The state-of-charge sensor was not found or does not report a value in %.",
+      "battery_without_capacity": "Please enter the battery capacity, as an entity or as a fixed value.",
+      "battery_capacity_invalid": "The capacity entity was not found or does not report an energy (Wh or kWh).",
+      "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %."
     }
   },
   "options": {
@@ -101,6 +129,28 @@
               "battery_discharge_entity": "Optional: cumulative energy sensor of the energy taken from the battery."
             }
           },
+          "battery": {
+            "name": "Battery forecast",
+            "description": "Simulates the state of charge for today and tomorrow from the PV and consumption forecasts, starting at the current state of charge. Assumes the usual self-consumption mode: charge from surplus, discharge on demand. Needs PV and consumption (sensor or grid balance).",
+            "data": {
+              "battery_soc_entity": "State of charge",
+              "battery_capacity_entity": "Capacity (entity)",
+              "battery_capacity_kwh": "Capacity (fixed)",
+              "battery_min_soc_entity": "Minimum state of charge",
+              "battery_max_soc_entity": "Maximum state of charge",
+              "battery_power_w": "Maximum charge/discharge power",
+              "battery_efficiency": "Efficiency"
+            },
+            "data_description": {
+              "battery_soc_entity": "Sensor with the current state of charge in %.",
+              "battery_capacity_entity": "Entity with the usable total capacity (Wh or kWh; without a unit kWh is assumed). While it has no valid value, the fixed capacity applies.",
+              "battery_capacity_kwh": "Usable total capacity of the battery, if no entity provides it.",
+              "battery_min_soc_entity": "Optional: entity with the minimum state of charge (discharge limit/reserve) in %. Defaults to 0 %.",
+              "battery_max_soc_entity": "Optional: entity with the maximum state of charge (charge limit) in %. Defaults to 100 %.",
+              "battery_power_w": "Optional: highest charge or discharge power of the battery. Unlimited if empty.",
+              "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %)."
+            }
+          },
           "advanced": {
             "name": "Advanced",
             "description": "Optional settings for more accurate forecasts.",
@@ -133,7 +183,13 @@
       "consumption_twice": "Use either a consumption sensor or the grid balance, not both.",
       "grid_without_import": "The grid balance needs the grid import.",
       "grid_without_pv": "The grid balance needs the PV sensor.",
-      "grid_no_statistics": "At least one meter of the grid balance does not create long-term statistics (state class \"total\" or \"total_increasing\")."
+      "grid_no_statistics": "At least one meter of the grid balance does not create long-term statistics (state class \"total\" or \"total_increasing\").",
+      "battery_without_soc": "The battery forecast needs the state-of-charge sensor.",
+      "battery_needs_forecasts": "The battery forecast needs both the PV sensor and a consumption (consumption sensor or grid balance).",
+      "battery_soc_invalid": "The state-of-charge sensor was not found or does not report a value in %.",
+      "battery_without_capacity": "Please enter the battery capacity, as an entity or as a fixed value.",
+      "battery_capacity_invalid": "The capacity entity was not found or does not report an energy (Wh or kWh).",
+      "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %."
     }
   },
   "entity": {
@@ -179,6 +235,24 @@
       },
       "consumption_error_yesterday_percent": {
         "name": "Consumption forecast error yesterday (percent)"
+      },
+      "battery_soc_next_hour": {
+        "name": "Battery forecast next hour"
+      },
+      "battery_soc_end_of_day": {
+        "name": "Battery forecast midnight"
+      },
+      "battery_full_at": {
+        "name": "Battery full at"
+      },
+      "battery_empty_at": {
+        "name": "Battery empty at"
+      },
+      "battery_grid_import_tomorrow": {
+        "name": "Grid import forecast tomorrow"
+      },
+      "battery_grid_export_tomorrow": {
+        "name": "Grid export forecast tomorrow"
       }
     }
   },

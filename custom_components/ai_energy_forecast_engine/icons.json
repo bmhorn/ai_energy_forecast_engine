@@ -3,5 +3,21 @@
     "retrain": {
       "service": "mdi:brain"
     }
+  },
+  "entity": {
+    "sensor": {
+      "battery_full_at": {
+        "default": "mdi:battery-charging-100"
+      },
+      "battery_empty_at": {
+        "default": "mdi:battery-alert-variant-outline"
+      },
+      "battery_grid_import_tomorrow": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "battery_grid_export_tomorrow": {
+        "default": "mdi:transmission-tower-export"
+      }
+    }
   }
 }

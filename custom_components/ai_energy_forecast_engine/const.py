@@ -20,8 +20,19 @@ CONF_PV_LIMIT = "pv_limit_w"
 CONF_PV_LIMIT_ENTITY = "pv_limit_entity"
 CONF_EXCLUDED_ENTITIES = "excluded_entities"
 CONF_WORKDAY_ENTITY = "workday_entity"
+# Battery forecast: simulated from the PV and consumption forecasts.
+CONF_BATTERY_SOC_ENTITY = "battery_soc_entity"
+CONF_BATTERY_CAPACITY = "battery_capacity_kwh"
+CONF_BATTERY_CAPACITY_ENTITY = "battery_capacity_entity"
+CONF_BATTERY_MIN_SOC_ENTITY = "battery_min_soc_entity"
+CONF_BATTERY_MAX_SOC_ENTITY = "battery_max_soc_entity"
+CONF_BATTERY_POWER = "battery_power_w"
+CONF_BATTERY_EFFICIENCY = "battery_efficiency"
+DEFAULT_BATTERY_EFFICIENCY = 90
 
 UPDATE_INTERVAL = timedelta(hours=1)
+# The battery forecast starts from the current state of charge.
+BATTERY_REFRESH_INTERVAL = timedelta(minutes=5)
 RETRAIN_INTERVAL = timedelta(hours=24)
 HISTORY_DAYS = 60
 # The recorder keeps detailed state history only for a few days by default;

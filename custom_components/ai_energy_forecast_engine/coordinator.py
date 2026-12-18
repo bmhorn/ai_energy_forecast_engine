@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+import math
 from typing import Any
 
 from homeassistant.components.recorder import get_instance, history
@@ -32,11 +33,23 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import PowerConverter, TemperatureConverter
+from homeassistant.util.unit_conversion import (
+    EnergyConverter,
+    PowerConverter,
+    TemperatureConverter,
+)
 
+from .battery import BatteryForecast, BatterySettings, simulate
 from .const import (
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CAPACITY_ENTITY,
     CONF_BATTERY_CHARGE_ENTITY,
     CONF_BATTERY_DISCHARGE_ENTITY,
+    CONF_BATTERY_EFFICIENCY,
+    CONF_BATTERY_MAX_SOC_ENTITY,
+    CONF_BATTERY_MIN_SOC_ENTITY,
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_EXCLUDED_ENTITIES,
     CONF_GRID_EXPORT_ENTITY,
@@ -48,6 +61,7 @@ from .const import (
     CONF_WEATHER_ENTITY,
     CONF_WORKDAY_ENTITY,
     DAY_AHEAD_KEEP_DAYS,
+    DEFAULT_BATTERY_EFFICIENCY,
     DOMAIN,
     HISTORY_DAYS,
     ISSUE_NO_HISTORY,
@@ -94,6 +108,8 @@ class ForecastData:
     actual: dict[str, dict[datetime, float]] = field(default_factory=dict)
     # Evaluated day-ahead forecasts of the last days, oldest first.
     accuracy_history: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # Measured state of charge (%) at the end of today's finished hours.
+    battery_actual: dict[datetime, float] = field(default_factory=dict)
     hourly: dict[str, dict[datetime, float]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -166,6 +182,22 @@ def power_in_watts(state: State | None) -> float | None:
     if unit not in PowerConverter.VALID_UNITS:
         return None
     return PowerConverter.convert(value, unit, UnitOfPower.WATT)
+
+
+def state_value(state: State | None) -> float | None:
+    """Return the finite numeric value of a state, or None."""
+    value = None if state is None else _float(state.state)
+    return value if value is not None and math.isfinite(value) else None
+
+
+def energy_in_wh(state: State | None) -> float | None:
+    """Return an energy state in Wh; a missing unit means kWh."""
+    if (value := state_value(state)) is None:
+        return None
+    unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or UnitOfEnergy.KILO_WATT_HOUR
+    if unit not in EnergyConverter.VALID_UNITS:
+        return None
+    return EnergyConverter.convert(value, unit, UnitOfEnergy.WATT_HOUR)
 
 
 def to_celsius(value: Any, unit: str | None) -> float | None:
@@ -337,6 +369,70 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         return self.config.get(CONF_WORKDAY_ENTITY) or None
 
     @property
+    def battery_soc_entity(self) -> str | None:
+        """Return the state-of-charge entity; set when the battery is forecast."""
+        if TARGET_PV not in self.targets or TARGET_CONSUMPTION not in self.targets:
+            return None
+        return self.config.get(CONF_BATTERY_SOC_ENTITY) or None
+
+    def battery_settings(self) -> BatterySettings | None:
+        """Return the current battery limits, or None while they are unknown."""
+        config = self.config
+        capacity = None
+        if entity_id := config.get(CONF_BATTERY_CAPACITY_ENTITY):
+            capacity = energy_in_wh(self.hass.states.get(entity_id))
+        if not capacity and config.get(CONF_BATTERY_CAPACITY):
+            capacity = float(config[CONF_BATTERY_CAPACITY]) * 1000
+        if not capacity or capacity <= 0:
+            return None
+        limits = []
+        for key, default in (
+            (CONF_BATTERY_MIN_SOC_ENTITY, 0.0),
+            (CONF_BATTERY_MAX_SOC_ENTITY, 100.0),
+        ):
+            value = None
+            if entity_id := config.get(key):
+                value = state_value(self.hass.states.get(entity_id))
+            limits.append(default if value is None else min(max(value, 0.0), 100.0))
+        min_soc, max_soc = limits
+        if min_soc >= max_soc:
+            min_soc, max_soc = 0.0, 100.0
+        power = config.get(CONF_BATTERY_POWER)
+        efficiency = config.get(CONF_BATTERY_EFFICIENCY, DEFAULT_BATTERY_EFFICIENCY)
+        return BatterySettings(
+            capacity_wh=capacity,
+            min_soc=min_soc,
+            max_soc=max_soc,
+            max_power_w=float(power) if power else None,
+            efficiency=float(efficiency) / 100,
+        )
+
+    def battery_forecast(self, now: datetime) -> BatteryForecast | None:
+        """Simulate the battery from its current state of charge.
+
+        Cheap enough to run whenever a sensor writes its state, so the
+        forecast follows the real state of charge between model updates.
+        """
+        if (
+            not (entity_id := self.battery_soc_entity)
+            or self.data is None
+            or (soc := state_value(self.hass.states.get(entity_id))) is None
+            or (settings := self.battery_settings()) is None
+        ):
+            return None
+        forecasts = self.data.forecasts
+        if TARGET_PV not in forecasts or TARGET_CONSUMPTION not in forecasts:
+            return None
+        return simulate(
+            now,
+            min(max(soc, 0.0), 100.0),
+            hours=self.data.hours,
+            pv_wh=forecasts[TARGET_PV],
+            consumption_wh=forecasts[TARGET_CONSUMPTION],
+            settings=settings,
+        )
+
+    @property
     def training_config(self) -> dict[str, Any]:
         """Return everything a trained model depends on."""
         return {
@@ -425,6 +521,11 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             )
             for target, entity_id in self.targets.items()
         }
+        battery_actual = (
+            await self._async_soc_history(entity_id, start, floor_hour(now))
+            if (entity_id := self.battery_soc_entity)
+            else {}
+        )
         accuracy_history = {
             target: await self._async_accuracy(target, entity_id, today)
             for target, entity_id in self.targets.items()
@@ -447,6 +548,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             metrics={t: self.stored["metrics"].get(t, {}) for t in self.targets},
             accuracy=accuracy,
             accuracy_history=accuracy_history,
+            battery_actual=battery_actual,
             actual=actual,
             trained_at=dt_util.parse_datetime(trained_at) if trained_at else None,
             weather_available=bool(forecast_weather),
@@ -580,6 +682,31 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                 index += 1
             if current is not None:
                 result.setdefault(hour, current)
+        return result
+
+    async def _async_soc_history(
+        self, entity_id: str, start: datetime, end: datetime
+    ) -> dict[datetime, float]:
+        """Return the state of charge (%) at the end of each finished hour."""
+        states = await get_instance(self.hass).async_add_executor_job(
+            history.state_changes_during_period,
+            self.hass,
+            start - ONE_HOUR,
+            end,
+            entity_id,
+        )
+        ordered = sorted(states.get(entity_id, []), key=lambda s: s.last_updated)
+        result: dict[datetime, float] = {}
+        index = 0
+        current: float | None = None
+        for hour in hours_between(start, end):
+            while index < len(ordered) and ordered[index].last_updated <= (
+                hour + ONE_HOUR
+            ):
+                current = state_value(ordered[index])
+                index += 1
+            if current is not None:
+                result[hour] = current
         return result
 
     async def _async_target_history(

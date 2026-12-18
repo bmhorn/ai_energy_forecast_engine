@@ -14,13 +14,15 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .battery import BatteryForecast
+from .const import BATTERY_REFRESH_INTERVAL, DOMAIN
 from .coordinator import (
     ONE_HOUR,
     ForecastConfigEntry,
@@ -157,10 +159,24 @@ async def async_setup_entry(
 ) -> None:
     """Create the sensors for every configured target."""
     coordinator = entry.runtime_data
-    async_add_entities(
+    entities: list[SensorEntity] = [
         ForecastSensor(coordinator, target, description)
         for target in coordinator.targets
         for description in SENSORS
+    ]
+    if coordinator.battery_soc_entity:
+        entities.extend(
+            BatterySensor(coordinator, description) for description in BATTERY_SENSORS
+        )
+    async_add_entities(entities)
+
+
+def _device_info(coordinator: ForecastCoordinator) -> DeviceInfo:
+    entry = coordinator.config_entry
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+        entry_type=DeviceEntryType.SERVICE,
     )
 
 
@@ -184,11 +200,7 @@ class ForecastSensor(CoordinatorEntity[ForecastCoordinator], SensorEntity):
         entry = coordinator.config_entry
         self._attr_translation_key = f"{target}_{description.key}"
         self._attr_unique_id = f"{entry.entry_id}_{target}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = _device_info(coordinator)
 
     @property
     def available(self) -> bool:
@@ -208,3 +220,155 @@ class ForecastSensor(CoordinatorEntity[ForecastCoordinator], SensorEntity):
         if (fn := self.entity_description.attributes_fn) is None:
             return None
         return fn(self.coordinator.data, self._target, dt_util.utcnow())
+
+
+# ---------------------------------------------------------------------- #
+# Battery
+# ---------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True, kw_only=True)
+class BatterySensorDescription(SensorEntityDescription):
+    """Describes a sensor of the simulated battery."""
+
+    value_fn: Callable[[BatteryForecast, datetime], Any]
+
+
+def _soc_after(forecast: BatteryForecast, when: datetime) -> float | None:
+    value = forecast.soc_at(when)
+    return None if value is None else round(value, 1)
+
+
+def _grid_tomorrow(field_name: str) -> Callable[[BatteryForecast, datetime], Any]:
+    def value(forecast: BatteryForecast, now: datetime) -> float:
+        start, end = local_day_bounds(dt_util.as_local(now).date() + timedelta(1))
+        total = sum(
+            getattr(hour, field_name)
+            for hour in forecast.hours
+            if start <= hour.start < end
+        )
+        return round(total / 1000, 3)
+
+    return value
+
+
+BATTERY_SENSORS: tuple[BatterySensorDescription, ...] = (
+    BatterySensorDescription(
+        key="soc_next_hour",
+        value_fn=lambda f, n: _soc_after(f, floor_hour(n) + 2 * ONE_HOUR),
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+    ),
+    BatterySensorDescription(
+        key="soc_end_of_day",
+        value_fn=lambda f, n: _soc_after(
+            f, local_day_bounds(dt_util.as_local(n).date())[1]
+        ),
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+    ),
+    BatterySensorDescription(
+        key="full_at",
+        value_fn=lambda f, n: f.full_at,
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    BatterySensorDescription(
+        key="empty_at",
+        value_fn=lambda f, n: f.empty_at,
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    BatterySensorDescription(
+        key="grid_import_tomorrow",
+        value_fn=_grid_tomorrow("grid_import_wh"),
+        **_ENERGY,
+    ),
+    BatterySensorDescription(
+        key="grid_export_tomorrow",
+        value_fn=_grid_tomorrow("grid_export_wh"),
+        **_ENERGY,
+    ),
+)
+
+
+class BatterySensor(CoordinatorEntity[ForecastCoordinator], SensorEntity):
+    """A value of the simulated battery.
+
+    The simulation starts from the current state of charge, so it is
+    repeated every few minutes, not only when the forecast is updated.
+    """
+
+    entity_description: BatterySensorDescription
+    _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset({ATTR_FORECAST, ATTR_ACTUAL})
+
+    def __init__(
+        self, coordinator: ForecastCoordinator, description: BatterySensorDescription
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        entry = coordinator.config_entry
+        self._attr_translation_key = f"battery_{description.key}"
+        self._attr_unique_id = f"{entry.entry_id}_battery_{description.key}"
+        self._attr_device_info = _device_info(coordinator)
+        self._forecast: BatteryForecast | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Simulate now and then periodically."""
+        await super().async_added_to_hass()
+        self._simulate()
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._async_refresh, BATTERY_REFRESH_INTERVAL
+            )
+        )
+
+    @callback
+    def _async_refresh(self, _now: datetime) -> None:
+        self._simulate()
+        self.async_write_ha_state()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._simulate()
+        super()._handle_coordinator_update()
+
+    def _simulate(self) -> None:
+        self._forecast = self.coordinator.battery_forecast(dt_util.utcnow())
+
+    @property
+    def available(self) -> bool:
+        """Unavailable while the state of charge or the capacity is unknown."""
+        return super().available and self._forecast is not None
+
+    @property
+    def native_value(self) -> Any:
+        """Return the simulated value."""
+        if self._forecast is None:
+            return None
+        return self.entity_description.value_fn(self._forecast, dt_util.utcnow())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the hourly simulation on the main battery sensor."""
+        if self.entity_description.key != "soc_next_hour" or self._forecast is None:
+            return None
+        return {
+            ATTR_FORECAST: [
+                {
+                    "start": dt_util.as_local(hour.start).isoformat(),
+                    "soc": round(hour.soc, 1),
+                    "charge_wh": round(hour.charge_wh, 1),
+                    "discharge_wh": round(hour.discharge_wh, 1),
+                    "grid_import_wh": round(hour.grid_import_wh, 1),
+                    "grid_export_wh": round(hour.grid_export_wh, 1),
+                }
+                for hour in self._forecast.hours
+            ],
+            ATTR_ACTUAL: [
+                {"start": dt_util.as_local(hour).isoformat(), "soc": round(soc, 1)}
+                for hour, soc in sorted(self.coordinator.data.battery_actual.items())
+            ],
+        }

@@ -136,7 +136,7 @@ async def _configure(hass: HomeAssistant, basic: dict, grid: dict) -> dict:
         return_value=True,
     ):
         return await hass.config_entries.flow.async_configure(
-            result["flow_id"], {**basic, "grid": grid, "advanced": {}}
+            result["flow_id"], {**basic, "grid": grid, "battery": {}, "advanced": {}}
         )
 
 

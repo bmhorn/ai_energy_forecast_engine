@@ -56,6 +56,7 @@ async def test_user_flow(hass: HomeAssistant) -> None:
                 CONF_CONSUMPTION_ENTITY: CONSUMPTION_ENTITY,
                 CONF_WEATHER_ENTITY: "weather.home",
                 "grid": {},
+                "battery": {},
                 "advanced": {
                     CONF_PV_LIMIT: 7000,
                     CONF_PV_LIMIT_ENTITY: "number.limit_kw",
@@ -128,7 +129,7 @@ async def test_user_flow_errors(
 ) -> None:
     flow_id = await _start(hass)
     result = await hass.config_entries.flow.async_configure(
-        flow_id, {"grid": {}, "advanced": {}, **user_input}
+        flow_id, {"grid": {}, "battery": {}, "advanced": {}, **user_input}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == errors
@@ -144,7 +145,7 @@ async def test_options_flow_replaces_configuration(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"grid": {}, "advanced": {}}
+        result["flow_id"], {"grid": {}, "battery": {}, "advanced": {}}
     )
     assert result["errors"] == {"base": "no_target"}
 
@@ -154,6 +155,7 @@ async def test_options_flow_replaces_configuration(hass: HomeAssistant) -> None:
             {
                 CONF_CONSUMPTION_ENTITY: CONSUMPTION_ENTITY,
                 "grid": {},
+                "battery": {},
                 "advanced": {CONF_WORKDAY_ENTITY: WORKDAY_ENTITY},
             },
         )

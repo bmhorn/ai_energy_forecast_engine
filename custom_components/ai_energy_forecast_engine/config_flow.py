@@ -18,7 +18,12 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfPower
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    PERCENTAGE,
+    UnitOfEnergy,
+    UnitOfPower,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -31,11 +36,18 @@ from homeassistant.helpers.selector import (
     NumberSelectorMode,
 )
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import PowerConverter
+from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
 from .const import (
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CAPACITY_ENTITY,
     CONF_BATTERY_CHARGE_ENTITY,
     CONF_BATTERY_DISCHARGE_ENTITY,
+    CONF_BATTERY_EFFICIENCY,
+    CONF_BATTERY_MAX_SOC_ENTITY,
+    CONF_BATTERY_MIN_SOC_ENTITY,
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_EXCLUDED_ENTITIES,
     CONF_GRID_EXPORT_ENTITY,
@@ -54,6 +66,7 @@ _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_TITLE = "AI Energy Forecast"
 SECTION_GRID = "grid"
+SECTION_BATTERY = "battery"
 SECTION_ADVANCED = "advanced"
 STATISTIC_STATE_CLASSES = (SensorStateClass.TOTAL, SensorStateClass.TOTAL_INCREASING)
 
@@ -73,6 +86,41 @@ _GRID_KEYS = (
     CONF_BATTERY_DISCHARGE_ENTITY,
 )
 _GRID = tuple((key, _ENERGY_SELECTOR) for key in _GRID_KEYS)
+_VALUE_ENTITY = EntitySelector(
+    EntitySelectorConfig(domain=["sensor", "number", "input_number"])
+)
+
+
+def _number(minimum: float, maximum: float, step: float, unit: str) -> NumberSelector:
+    return NumberSelector(
+        NumberSelectorConfig(
+            min=minimum,
+            max=maximum,
+            step=step,
+            unit_of_measurement=unit,
+            mode=NumberSelectorMode.BOX,
+        )
+    )
+
+
+_BATTERY_KEYS = (
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_BATTERY_CAPACITY_ENTITY,
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_MIN_SOC_ENTITY,
+    CONF_BATTERY_MAX_SOC_ENTITY,
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_EFFICIENCY,
+)
+_BATTERY = (
+    (CONF_BATTERY_SOC_ENTITY, EntitySelector(EntitySelectorConfig(domain="sensor"))),
+    (CONF_BATTERY_CAPACITY_ENTITY, _VALUE_ENTITY),
+    (CONF_BATTERY_CAPACITY, _number(0.1, 1000, 0.1, UnitOfEnergy.KILO_WATT_HOUR)),
+    (CONF_BATTERY_MIN_SOC_ENTITY, _VALUE_ENTITY),
+    (CONF_BATTERY_MAX_SOC_ENTITY, _VALUE_ENTITY),
+    (CONF_BATTERY_POWER, _number(0, 1_000_000, 1, UnitOfPower.WATT)),
+    (CONF_BATTERY_EFFICIENCY, _number(50, 100, 1, PERCENTAGE)),
+)
 _ADVANCED = (
     (
         CONF_PV_LIMIT,
@@ -116,7 +164,11 @@ def _fields(fields: tuple, values: dict[str, Any]) -> dict:
     }
 
 
-_SECTIONS = ((SECTION_GRID, _GRID), (SECTION_ADVANCED, _ADVANCED))
+_SECTIONS = (
+    (SECTION_GRID, _GRID),
+    (SECTION_BATTERY, _BATTERY),
+    (SECTION_ADVANCED, _ADVANCED),
+)
 
 
 def _schema(values: dict[str, Any]) -> vol.Schema:
@@ -199,26 +251,79 @@ def _validate(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
     for key in (CONF_PV_ENTITY, CONF_CONSUMPTION_ENTITY):
         if data.get(key) and (error := _check_energy_entity(hass, data[key])):
             errors[key] = error
-    if grid:
-        if data.get(CONF_CONSUMPTION_ENTITY):
-            errors["base"] = "consumption_twice"
-        elif not data.get(CONF_GRID_IMPORT_ENTITY):
-            errors["base"] = "grid_without_import"
-        elif not data.get(CONF_PV_ENTITY):
-            errors["base"] = "grid_without_pv"
-        elif any(_check_energy_entity(hass, data[key]) for key in grid):
-            errors["base"] = "grid_no_statistics"
+    if error := _validate_grid(hass, data, grid):
+        errors["base"] = error
     excluded = data.get(CONF_EXCLUDED_ENTITIES) or []
     if excluded and not has_consumption:
         errors["base"] = "excluded_without_consumption"
     elif any(_check_energy_entity(hass, entity) for entity in excluded):
         errors["base"] = "excluded_no_statistics"
+    if error := _validate_battery(hass, data, has_consumption):
+        errors["base"] = error
     limit_entity = data.get(CONF_PV_LIMIT_ENTITY)
     if (data.get(CONF_PV_LIMIT) or limit_entity) and not data.get(CONF_PV_ENTITY):
         errors["base"] = "limit_without_pv"
     elif limit_entity and (error := _check_power_entity(hass, limit_entity)):
         errors["base"] = error
     return errors
+
+
+def _validate_grid(
+    hass: HomeAssistant, data: dict[str, Any], grid: list[str]
+) -> str | None:
+    """Return an error key for the grid balance settings, or None."""
+    if not grid:
+        return None
+    if data.get(CONF_CONSUMPTION_ENTITY):
+        return "consumption_twice"
+    if not data.get(CONF_GRID_IMPORT_ENTITY):
+        return "grid_without_import"
+    if not data.get(CONF_PV_ENTITY):
+        return "grid_without_pv"
+    if any(_check_energy_entity(hass, data[key]) for key in grid):
+        return "grid_no_statistics"
+    return None
+
+
+def _validate_battery(
+    hass: HomeAssistant, data: dict[str, Any], has_consumption: bool
+) -> str | None:
+    """Return an error key for the battery settings, or None."""
+    if not (soc := data.get(CONF_BATTERY_SOC_ENTITY)):
+        if any(data.get(key) for key in _BATTERY_KEYS):
+            return "battery_without_soc"
+        return None
+    if not data.get(CONF_PV_ENTITY) or not has_consumption:
+        return "battery_needs_forecasts"
+    if _check_unit(hass, soc, (PERCENTAGE,), allow_none=False):
+        return "battery_soc_invalid"
+    capacity_entity = data.get(CONF_BATTERY_CAPACITY_ENTITY)
+    if not capacity_entity and not data.get(CONF_BATTERY_CAPACITY):
+        return "battery_without_capacity"
+    if capacity_entity and _check_unit(
+        hass, capacity_entity, EnergyConverter.VALID_UNITS
+    ):
+        return "battery_capacity_invalid"
+    for key in (CONF_BATTERY_MIN_SOC_ENTITY, CONF_BATTERY_MAX_SOC_ENTITY):
+        if (entity_id := data.get(key)) and _check_unit(hass, entity_id, (PERCENTAGE,)):
+            return "battery_limit_invalid"
+    return None
+
+
+def _check_unit(
+    hass: HomeAssistant,
+    entity_id: str,
+    units: Any,
+    *,
+    allow_none: bool = True,
+) -> bool:
+    """Return True if the entity is missing or reports a unit not in units."""
+    if (state := hass.states.get(entity_id)) is None:
+        return True
+    unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+    if unit is None:
+        return not allow_none
+    return unit not in units
 
 
 def _check_power_entity(hass: HomeAssistant, entity_id: str) -> str | None:

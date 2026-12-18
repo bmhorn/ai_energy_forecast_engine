@@ -197,6 +197,7 @@ async def test_config_flow_checks_open_meteo(
                 CONF_PV_ENTITY: PV_ENTITY,
                 CONF_OPEN_METEO: True,
                 "grid": {},
+                "battery": {},
                 "advanced": {},
             },
         )
