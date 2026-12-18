@@ -1,0 +1,78 @@
+# Changelog
+
+All notable changes to this integration. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
+[Semantic Versioning](https://semver.org/).
+
+This file is generated from the commit messages by `scripts/changelog.py`
+when a release is made. Each version's section becomes the release text on
+GitHub, which HACS shows in Home Assistant.
+
+## [Unreleased]
+
+## [0.5.0] - 2026-12-17
+
+### Added
+
+- Add dashboard card and accuracy history
+
+## [0.4.0] - 2026-12-17
+
+### Added
+
+- Add measured hourly values of today as actual attribute
+
+## [0.3.1] - 2026-12-17
+
+### Changed
+
+- Show why Open-Meteo cannot be reached during setup
+
+## [0.3.0] - 2026-12-17
+
+### Added
+
+- Add grid balance consumption and PV limit entity
+  - Consumption from the grid balance for meters at the grid connection (e.g. Shelly Pro 3EM): grid import + PV + battery discharge - grid export - battery charge, computed per hour from long-term statistics of all meters in one query; hours with a missing meter are skipped.
+  - PV power limit from an entity (sensor, number, input_number; W or kW). Training uses the limit valid in each hour (long-term means, gaps from the state history); the forecast uses the current value, the fixed limit is the fallback. The model now takes per-hour limits.
+  - Config flow: new collapsed "grid balance" section, validation for conflicting or incomplete settings and non-power limit entities.
+  - README restructured for users, CONTRIBUTING.md for developers.
+
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- Add integration categories to manifest
+
+## [0.1.0] - 2026-12-17
+
+### Added
+
+- Implement AI energy forecast integration 0.1.0
+  - Config and options flow for PV/consumption energy sensors and an optional weather entity
+  - Coordinator: hourly energy from recorder long-term statistics, hourly weather forecast, own weather log, daily training in the executor
+  - Pure-Python models: hourly profile baseline and ridge regression; ridge is only used when it beats the baseline on the last 7 days
+  - Sensors for today, remaining today, tomorrow, current and next hour, and yesterday's day-ahead forecast error
+  - Energy dashboard solar forecast, retrain action, diagnostics
+  - Temperatures normalized to Celsius (Celsius, Fahrenheit and Kelvin input)
+  - Integration icon, translations (en, de)
+  - Dev setup pinned to HA 2026.10.4 with pytest-homeassistant-custom-component, Ruff config, lint and test job in CI
+- Add Open-Meteo weather, PV limit, large consumers and holidays
+  - Open-Meteo as opt-in weather source for both training history (60 days) and forecast; weather entity is the fallback. Coordinates are rounded to two decimals. iot_class is now cloud_polling.
+  - Advanced options: PV power limit (capped hours are not learned, forecast is clipped), large consumers subtracted from consumption, workday sensor for holidays.
+  - Config flow checks that energy sensors have long-term statistics and that Open-Meteo is reachable; repair issue while a sensor has no history.
+  - Percentage forecast error sensor (WAPE).
+  - Ridge penalty is now relative to each feature's scale and temperature is centered; the absolute penalty let the temperature term absorb the base level (synthetic PV MAE 290 Wh -> 51 Wh).
+  - With a PV limit, model selection validates against all hours with the clipped forecast instead of skipping capped hours.
+  - Changed options now trigger retraining; pending data is saved on unload.
+  - Weather state written exactly at the query start is no longer dropped.
+  - Storage version 1.2 with migration from 1.1.
+  - Tests against the real recorder, coverage gate (90 %) in CI.
+
+[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/bmhorn/ai_energy_forecast_engine/releases/tag/v0.1.0

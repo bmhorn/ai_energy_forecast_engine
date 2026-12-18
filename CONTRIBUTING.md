@@ -51,6 +51,7 @@ custom_components/ai_energy_forecast_engine/
 └── translations/      # en, de
 assets/icon.svg        # Vorlage des Icons
 scripts/release.py     # Release-Skript
+scripts/changelog.py   # CHANGELOG.md lesen und fortschreiben
 tests/                 # Pytest-Tests
 ```
 
@@ -69,6 +70,27 @@ rsvg-convert -w 512 -h 512 assets/icon.svg -o $B/icon@2x.png
 
 ## Release
 
+[CHANGELOG.md](CHANGELOG.md) wird beim Release aus den Commit-Nachrichten
+erzeugt. Der Text erscheint als Release-Text auf GitHub und in Home
+Assistant beim HACS-Update. Commit-Nachrichten sind damit Release Notes:
+
+- Aufgenommen werden nur Commits, die `custom_components/` oder `hacs.json`
+  ändern. Commits mit `[skip changelog]` in der Nachricht fallen weg.
+- Das erste Wort des Titels bestimmt die Rubrik: `Add`, `Implement`,
+  `Support` … unter *Added*, `Fix`, `Correct`, `Prevent` … unter *Fixed*,
+  alles andere unter *Changed*. Präfixe wie `feat:` und `fix:` werden
+  ebenfalls erkannt, `chore:`, `ci:`, `docs:` und `test:` fallen weg.
+- Spiegelstriche im Commit-Text werden zu Unterpunkten.
+
+Vorschau der Einträge seit dem letzten Tag:
+
+```bash
+python scripts/changelog.py preview
+```
+
+Wer einen Text lieber selbst formuliert, trägt ihn unter `[Unreleased]`
+ein. Dann wird nichts erzeugt, sondern dieser Abschnitt übernommen.
+
 Releases werden auf `main` erstellt. Das Arbeitsverzeichnis muss dabei
 sauber sein:
 
@@ -76,12 +98,17 @@ sauber sein:
 python scripts/release.py patch --push   # oder minor, major, current, X.Y.Z
 ```
 
-Das Skript erhöht die Version in `manifest.json`, committet
-`Release vX.Y.Z`, setzt den Tag `vX.Y.Z` und pusht beides. Der Tag-Push
-startet `.github/workflows/release.yaml`. Der Workflow prüft, ob Tag und
-Manifest-Version übereinstimmen, und erstellt das GitHub-Release mit
-automatisch generierten Release Notes. Ohne `--push` passiert alles nur
-lokal.
+Das Skript schreibt den Abschnitt der neuen Version in `CHANGELOG.md` und
+erhöht die Version in `manifest.json`. Danach committet es
+`Release vX.Y.Z`, setzt den Tag `vX.Y.Z` und pusht beides. Gibt es keine
+passenden Commits, bricht es ab. Der Tag-Push startet
+`.github/workflows/release.yaml`. Der Workflow prüft, ob Tag und
+Manifest-Version übereinstimmen, und erstellt das GitHub-Release mit dem
+Abschnitt aus dem Changelog. Ohne `--push` passiert alles nur lokal.
+
+Wurde der Changelog einer schon veröffentlichten Version korrigiert, lässt
+sich der Release-Text unter *Actions → Release → Run workflow* neu setzen,
+für einen Tag oder mit `all` für alle.
 
 Die Mindestversion von Home Assistant in `hacs.json` (2026.10.0) ist die
 älteste getestete Version.

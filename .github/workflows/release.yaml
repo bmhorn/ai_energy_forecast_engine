@@ -4,19 +4,26 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag, dessen Release-Text aus CHANGELOG.md neu gesetzt wird (z. B. v0.5.0), oder 'all'"
+        required: true
+        default: all
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Create GitHub release
+    name: Create or update GitHub release
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
 
       - name: Verify tag matches manifest version
+        if: github.event_name == 'push'
         run: |
           tag="${GITHUB_REF_NAME#v}"
           manifest_version="$(jq -r .version custom_components/ai_energy_forecast_engine/manifest.json)"
@@ -27,17 +34,33 @@ jobs:
             exit 1
           fi
 
-      - name: Create release
+      - name: Create or update releases
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          prerelease=""
-          case "${GITHUB_REF_NAME}" in
-            *-*) prerelease="--prerelease" ;;
-          esac
-          gh release create "${GITHUB_REF_NAME}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "${GITHUB_REF_NAME}" \
-            --generate-notes \
-            --verify-tag \
-            ${prerelease}
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tags="${GITHUB_REF_NAME}"
+          elif [ "${INPUT_TAG}" = "all" ]; then
+            tags="$(python3 scripts/changelog.py versions | sed 's/^/v/')"
+          else
+            tags="${INPUT_TAG}"
+          fi
+
+          for tag in ${tags}; do
+            if ! git ls-remote --exit-code --tags origin "refs/tags/${tag}" > /dev/null; then
+              echo "::warning::Tag ${tag} does not exist, skipped"
+              continue
+            fi
+            python3 scripts/changelog.py notes "${tag#v}" > notes.md
+            if gh release view "${tag}" > /dev/null 2>&1; then
+              gh release edit "${tag}" --notes-file notes.md
+              echo "Updated release ${tag}"
+            else
+              prerelease=""
+              case "${tag}" in *-*) prerelease="--prerelease" ;; esac
+              gh release create "${tag}" --title "${tag}" --notes-file notes.md \
+                --verify-tag ${prerelease}
+              echo "Created release ${tag}"
+            fi
+          done

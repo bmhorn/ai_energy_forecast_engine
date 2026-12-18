@@ -5,6 +5,8 @@ Usage:
     python scripts/release.py {patch|minor|major|current|X.Y.Z[-pre]} [--push]
 
 ``current`` tags the version already in manifest.json without bumping it.
+CHANGELOG.md gets a section for the new version, generated from the commit
+messages since the last tag (or taken from hand-written [Unreleased] entries).
 With ``--push`` the commit and tag are pushed atomically to ``origin``; the
 tag push triggers the Release workflow on GitHub.
 """
@@ -12,11 +14,14 @@ tag push triggers the Release workflow on GitHub.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+import changelog
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "custom_components" / "ai_energy_forecast_engine" / "manifest.json"
@@ -83,18 +88,34 @@ def main() -> None:
     if git("tag", "--list", tag):
         fail(f"Tag {tag} existiert bereits.")
 
+    changed: list[Path] = []
+    if changelog.section(version) is None:
+        released = changelog.versions()
+        try:
+            changelog.release(
+                version, released[0] if released else None, dt.date.today()
+            )
+        except ValueError as err:
+            fail(str(err))
+        changed.append(changelog.CHANGELOG)
+        print(f"CHANGELOG.md: Abschnitt [{version}] erzeugt.")
+
     if version != current:
         new_text, count = re.subn(
             r'("version"\s*:\s*")[^"]*(")', rf"\g<1>{version}\g<2>", text, count=1
         )
         if count != 1:
+            git("checkout", "--", *(str(path) for path in changed))
             fail("Versionsfeld im Manifest nicht gefunden.")
         MANIFEST.write_text(new_text, encoding="utf-8")
-        git("add", str(MANIFEST.relative_to(ROOT)))
+        changed.append(MANIFEST)
+        print(f"Version {current} -> {version}.")
+
+    if changed:
+        git("add", *(str(path.relative_to(ROOT)) for path in changed))
         git("commit", "-m", f"Release {tag}", capture=False)
-        print(f"Version {current} -> {version} committet.")
     else:
-        print(f"Version {version} bleibt unverändert, nur Tag wird erstellt.")
+        print(f"Version {version} ist schon vorbereitet, nur Tag wird erstellt.")
 
     git("tag", "-a", tag, "-m", tag)
     print(f"Tag {tag} erstellt.")
@@ -108,7 +129,7 @@ def main() -> None:
         print(f"Zum Veröffentlichen: git push --atomic origin {BRANCH} {tag}")
         print(
             f"Rückgängig machen:   git tag -d {tag}"
-            + ("" if version == current else " && git reset --hard HEAD~1")
+            + (" && git reset --hard HEAD~1" if changed else "")
         )
 
 
