@@ -1,13 +1,14 @@
 /**
  * Dashboard card of the AI Energy Forecast Engine.
  *
- * Shows the hourly forecast of today and tomorrow together with the measured
- * energy of today, and how well the day-ahead forecasts of the last days
- * matched the measurements. Plain web component without dependencies; the
- * integration serves this file and loads it in every browser.
+ * Shows the hourly forecast of today and/or tomorrow together with the
+ * measured energy of today, and how well the day-ahead forecasts of the last
+ * days matched the measurements. Plain web component without dependencies;
+ * the integration serves this file and loads it in every browser.
  *
  *   type: custom:ai-energy-forecast-card
- *   target: pv            # or consumption
+ *   target: pv            # pv, consumption or both
+ *   period: both          # today, tomorrow or both
  *   device_id: ...        # optional, only with several entries
  *   title: ...            # optional
  *   days: 30              # optional, days of the accuracy chart (7-31)
@@ -18,18 +19,28 @@ const CARD_TYPE = "ai-energy-forecast-card";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+const TARGETS = ["pv", "consumption"];
+const PERIODS = ["both", "today", "tomorrow"];
 
 const TEXTS = {
   de: {
-    pv: "PV-Prognose",
-    consumption: "Verbrauchsprognose",
+    title_pv: "PV-Prognose",
+    title_consumption: "Verbrauchsprognose",
+    title_both: "Energieprognose",
+    pv: "PV",
+    consumption: "Verbrauch",
+    both: "PV und Verbrauch",
+    period_both: "Heute und morgen",
+    period_today: "Nur heute",
+    period_tomorrow: "Nur morgen",
     today: "Heute",
     so_far: "Bisher gemessen",
-    so_far_forecast: "Prognose bis jetzt",
+    so_far_forecast: "Prognose",
     remaining: "Rest heute",
     tomorrow: "Morgen",
     forecast: "Prognose",
     measured: "Gemessen",
+    legend_marks: "Linie: Prognose · Balken: gemessen",
     now: "Jetzt",
     hourly: "Stundenwerte",
     accuracy: "Genauigkeit der Vortagesprognose",
@@ -37,7 +48,6 @@ const TEXTS = {
     error_mean: "Ø Fehler {days} Tage",
     per_hour: "± {value} pro Stunde",
     evaluated: "{count} Tage ausgewertet",
-    yesterday_vs: "Prognose {forecast} · gemessen {actual}",
     error: "Fehler",
     mae: "Ø Abweichung pro Stunde",
     no_history:
@@ -50,21 +60,30 @@ const TEXTS = {
     model_hint_ridge: "Lernt aus Wetter, Sonnenstand und Tagtyp",
     trained: "Trainiert {time}",
     label_target: "Prognose",
+    label_period: "Zeitraum",
     label_device: "Eintrag (nur bei mehreren)",
     label_title: "Titel",
     label_days: "Tage im Genauigkeitsdiagramm",
     card_description: "Stündliche Prognose mit Messwerten und Genauigkeit der letzten Tage.",
   },
   en: {
-    pv: "PV forecast",
-    consumption: "Consumption forecast",
+    title_pv: "PV forecast",
+    title_consumption: "Consumption forecast",
+    title_both: "Energy forecast",
+    pv: "PV",
+    consumption: "Consumption",
+    both: "PV and consumption",
+    period_both: "Today and tomorrow",
+    period_today: "Today only",
+    period_tomorrow: "Tomorrow only",
     today: "Today",
     so_far: "Measured so far",
-    so_far_forecast: "forecast so far",
+    so_far_forecast: "forecast",
     remaining: "Rest of today",
     tomorrow: "Tomorrow",
     forecast: "Forecast",
     measured: "Measured",
+    legend_marks: "Line: forecast · bars: measured",
     now: "Now",
     hourly: "Hourly values",
     accuracy: "Accuracy of the day-ahead forecast",
@@ -72,7 +91,6 @@ const TEXTS = {
     error_mean: "Mean error {days} days",
     per_hour: "± {value} per hour",
     evaluated: "{count} days evaluated",
-    yesterday_vs: "forecast {forecast} · measured {actual}",
     error: "Error",
     mae: "Mean deviation per hour",
     no_history:
@@ -85,6 +103,7 @@ const TEXTS = {
     model_hint_ridge: "Learns from weather, sun position and type of day",
     trained: "Trained {time}",
     label_target: "Forecast",
+    label_period: "Period",
     label_device: "Entry (only with several)",
     label_title: "Title",
     label_days: "Days in the accuracy chart",
@@ -120,6 +139,10 @@ function numeric(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function sumWh(hours) {
+  return hours.reduce((sum, h) => sum + h.energy_wh, 0);
+}
+
 /** Round steps (1, 2, 2.5, 5 × 10^n) covering 0..max with about `count` ticks. */
 function niceScale(max, count = 4) {
   if (!(max > 0)) return { top: 1, step: 0.25 };
@@ -146,34 +169,47 @@ function localParts(iso) {
 
 class AiEnergyForecastCard extends HTMLElement {
   static getStubConfig(hass) {
-    const hasPv = Object.values(hass?.entities || {}).some(
-      (e) => e.platform === DOMAIN && e.translation_key === "pv_today",
+    const keys = new Set(
+      Object.values(hass?.entities || {})
+        .filter((e) => e.platform === DOMAIN)
+        .map((e) => e.translation_key),
     );
-    return { target: hasPv ? "pv" : "consumption" };
+    const found = TARGETS.filter((target) => keys.has(`${target}_today`));
+    return { target: found.length === 1 ? found[0] : "both", period: "both" };
   }
 
   static getConfigForm() {
+    // The form is built once when the editor opens; its texts follow the
+    // language of the Home Assistant frontend.
+    const t = texts(document.querySelector("home-assistant")?.hass);
+    const select = (options) => ({
+      select: { mode: "dropdown", options: options.map(([value, label]) => ({ value, label })) },
+    });
     return {
       schema: [
         {
           name: "target",
           required: true,
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: [
-                { value: "pv", label: "PV" },
-                { value: "consumption", label: "Verbrauch / Consumption" },
-              ],
-            },
-          },
+          selector: select([
+            ["both", t.both],
+            ["pv", t.pv],
+            ["consumption", t.consumption],
+          ]),
+        },
+        {
+          name: "period",
+          required: true,
+          selector: select([
+            ["both", t.period_both],
+            ["today", t.period_today],
+            ["tomorrow", t.period_tomorrow],
+          ]),
         },
         { name: "device_id", selector: { device: { integration: DOMAIN } } },
         { name: "title", selector: { text: {} } },
         { name: "days", selector: { number: { min: 7, max: 31, mode: "box" } } },
       ],
-      computeLabel: (schema, _data, { hass } = {}) =>
-        texts(hass)[`label_${schema.name === "device_id" ? "device" : schema.name}`],
+      computeLabel: (schema) => t[`label_${schema.name === "device_id" ? "device" : schema.name}`],
     };
   }
 
@@ -185,10 +221,15 @@ class AiEnergyForecastCard extends HTMLElement {
   }
 
   setConfig(config) {
-    if (!config || !["pv", "consumption"].includes(config.target || "pv")) {
-      throw new Error("target must be pv or consumption");
+    const merged = { target: "pv", period: "both", days: 30, ...config };
+    if (![...TARGETS, "both"].includes(merged.target)) {
+      throw new Error("target must be pv, consumption or both");
     }
-    this._config = { target: "pv", days: 30, ...config };
+    if (!PERIODS.includes(merged.period)) {
+      throw new Error("period must be today, tomorrow or both");
+    }
+    merged.days = Math.min(31, Math.max(7, Number.parseInt(merged.days, 10) || 30));
+    this._config = merged;
     this._renderedKey = null;
     this._render();
   }
@@ -232,8 +273,21 @@ class AiEnergyForecastCard extends HTMLElement {
   // Data
   // ------------------------------------------------------------------ //
 
-  _entities() {
-    const { target, device_id: deviceId } = this._config;
+  get _targets() {
+    return this._config.target === "both" ? TARGETS : [this._config.target];
+  }
+
+  get _showToday() {
+    return this._config.period !== "tomorrow";
+  }
+
+  get _showTomorrow() {
+    return this._config.period !== "today";
+  }
+
+  /** Entity ids of one target by sensor key (today, tomorrow, ...). */
+  _entities(target) {
+    const deviceId = this._config.device_id;
     const found = {};
     for (const [entityId, entry] of Object.entries(this._hass.entities || {})) {
       if (entry.platform !== DOMAIN) continue;
@@ -245,8 +299,22 @@ class AiEnergyForecastCard extends HTMLElement {
     return found;
   }
 
-  _state(entityId) {
-    return entityId ? this._hass.states[entityId] : undefined;
+  /** States of every shown target that has sensors. */
+  _series() {
+    return this._targets
+      .map((target) => {
+        const ids = this._entities(target);
+        if (!ids.today) return null;
+        const state = (key) => (ids[key] ? this._hass.states[ids[key]] : undefined);
+        return {
+          target,
+          today: state("today"),
+          tomorrow: state("tomorrow"),
+          remaining: state("remaining_today"),
+          error: state("error_yesterday"),
+        };
+      })
+      .filter(Boolean);
   }
 
   _format(value, digits = 1) {
@@ -280,6 +348,16 @@ class AiEnergyForecastCard extends HTMLElement {
     }).format(new Date(Date.UTC(y, m - 1, d)));
   }
 
+  _history(error) {
+    const history = (error?.attributes?.history || []).filter((d) => d.wape_percent !== null);
+    if (!history.length) return [];
+    const last = history[history.length - 1].date;
+    const cutoff = new Date(Date.parse(`${last}T00:00:00Z`) - (this._config.days - 1) * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
+    return history.filter((d) => d.date >= cutoff);
+  }
+
   // ------------------------------------------------------------------ //
   // Rendering
   // ------------------------------------------------------------------ //
@@ -287,67 +365,121 @@ class AiEnergyForecastCard extends HTMLElement {
   _render() {
     if (!this._config || !this._hass) return;
     const t = texts(this._hass);
-    const entities = this._entities();
-    const states = ["today", "tomorrow", "remaining_today", "error_yesterday"].map((k) =>
-      this._state(entities[k]),
-    );
-    const key = [this._width, this._hass.themes?.darkMode, ...states.map((s) => s?.last_updated)].join("|");
+    const all = this._series();
+    const key = [
+      this._width,
+      this._hass.themes?.darkMode,
+      ...all.flatMap((s) => [s.today, s.tomorrow, s.remaining, s.error].map((x) => x?.last_updated)),
+    ].join("|");
     if (key === this._renderedKey) return;
     this._renderedKey = key;
 
-    const [today, tomorrow, remaining, error] = states;
-    const title = this._config.title || t[this._config.target];
+    const series = all.filter((s) => numeric(s.today?.state) !== null);
+    const title = this._config.title || t[`title_${this._config.target}`];
     let body;
-    if (!entities.today) {
-      body = `<p class="message">${escapeHtml(fill(t.not_found, { target: this._config.target }))}</p>`;
-    } else if (!today || Number.isNaN(Number.parseFloat(today.state))) {
+    if (!all.length) {
+      body = `<p class="message">${escapeHtml(fill(t.not_found, { target: t[this._config.target] }))}</p>`;
+    } else if (!series.length) {
       body = `<p class="message">${escapeHtml(t.unavailable)}</p>`;
     } else {
-      body = this._bodyHtml(t, today, tomorrow, remaining, error);
+      body = this._bodyHtml(t, series);
     }
 
-    const model = today?.attributes?.model;
+    const chips = series
+      .filter((s) => s.today.attributes.model)
+      .map((s) => {
+        const model = s.today.attributes.model;
+        const name = t[`model_${model}`] || model;
+        const label = series.length > 1 ? `${t[s.target]}: ${name}` : name;
+        return `<div class="chip" title="${escapeHtml(t[`model_hint_${model}`] || "")}">${escapeHtml(label)}</div>`;
+      })
+      .join("");
+
     this.toggleAttribute("dark", Boolean(this._hass.themes?.darkMode));
     this.shadowRoot.innerHTML = `
       <style>${STYLES}</style>
       <ha-card>
         <div class="header">
           <div class="title">${escapeHtml(title)}</div>
-          ${
-            model
-              ? `<div class="chip" title="${escapeHtml(t[`model_hint_${model}`] || "")}">${escapeHtml(
-                  t[`model_${model}`] || model,
-                )}</div>`
-              : ""
-          }
+          <div class="chips">${chips}</div>
         </div>
         ${body}
       </ha-card>`;
 
-    if (body.includes('class="chart hourly"')) {
-      this._drawHourly(t, today, tomorrow);
-      this._drawAccuracy(t, error);
+    if (series.length) {
+      this._drawHourly(t, series);
+      this._drawAccuracy(t, series);
     }
   }
 
-  _bodyHtml(t, today, tomorrow, remaining, error) {
-    const forecast = today.attributes.forecast || [];
-    const actual = today.attributes.actual || [];
-    const measured = actual.reduce((sum, h) => sum + h.energy_wh, 0);
-    const measuredHours = new Set(actual.map((h) => h.start));
-    const forecastSoFar = forecast
-      .filter((h) => measuredHours.has(h.start))
-      .reduce((sum, h) => sum + h.energy_wh, 0);
+  /** Row header of a table: a color swatch and the target's name. */
+  _rowHead(t, target, multiple) {
+    return multiple
+      ? `<div class="row-head"><i class="dot ${target}"></i>${escapeHtml(t[target])}</div>`
+      : "";
+  }
 
-    const figure = (label, value, sub = "") => `
-      <div class="figure">
-        <div class="label">${escapeHtml(label)}</div>
-        <div class="value">${escapeHtml(value)}</div>
+  _cell(value, sub = "") {
+    // The unit in smaller type keeps four columns of values on one line.
+    const [, number, unit] = value.match(/^(.*?)\s(kWh|Wh|%)$/) || [null, value, ""];
+    return `
+      <div class="cell">
+        <div class="value">${escapeHtml(number)}${unit ? `<span class="unit">${unit}</span>` : ""}</div>
         ${sub ? `<div class="sub">${escapeHtml(sub)}</div>` : ""}
       </div>`;
+  }
 
-    const accuracy = this._accuracySummary(t, error);
-    const trainedAt = error?.attributes?.trained_at;
+  /** A table of figures: one column per figure, one row per target. */
+  _table(t, series, columns) {
+    const multiple = series.length > 1;
+    const template = `${multiple ? "minmax(72px, auto) " : ""}repeat(${columns.length}, minmax(0, 1fr))`;
+    const head = `${multiple ? "<div></div>" : ""}${columns
+      .map((c) => `<div class="label">${escapeHtml(c.label)}</div>`)
+      .join("")}`;
+    const rows = series
+      .map(
+        (s) =>
+          this._rowHead(t, s.target, multiple) +
+          columns
+            .map((c) => {
+              const [value, sub] = c.cell(s);
+              return this._cell(value, sub);
+            })
+            .join(""),
+      )
+      .join("");
+    return `<div class="table" style="grid-template-columns: ${template}">${head}${rows}</div>`;
+  }
+
+  _bodyHtml(t, series) {
+    const columns = [];
+    if (this._showToday) {
+      columns.push(
+        { label: t.today, cell: (s) => [this._kwh(numeric(s.today.state))] },
+        {
+          label: t.so_far,
+          cell: (s) => {
+            const actual = s.today.attributes.actual || [];
+            if (!actual.length) return ["–"];
+            const measured = new Set(actual.map((h) => h.start));
+            const forecast = (s.today.attributes.forecast || []).filter((h) => measured.has(h.start));
+            return [
+              this._kwh(sumWh(actual) / 1000),
+              `${t.so_far_forecast} ${this._kwh(sumWh(forecast) / 1000)}`,
+            ];
+          },
+        },
+        { label: t.remaining, cell: (s) => [this._kwh(numeric(s.remaining?.state))] },
+      );
+    }
+    if (this._showTomorrow) {
+      columns.push({ label: t.tomorrow, cell: (s) => [this._kwh(numeric(s.tomorrow?.state))] });
+    }
+
+    const legend = series
+      .map((s) => `<span><i class="dot ${s.target}"></i>${escapeHtml(t[s.target])}</span>`)
+      .join("");
+    const trainedAt = series.map((s) => s.error?.attributes?.trained_at).find(Boolean);
     const trained = trainedAt
       ? fill(t.trained, {
           time: new Intl.DateTimeFormat(this._hass.locale?.language || "en", {
@@ -361,78 +493,54 @@ class AiEnergyForecastCard extends HTMLElement {
       : "";
 
     return `
-      <div class="figures">
-        ${figure(t.today, this._kwh(numeric(today.state)))}
-        ${figure(
-          t.so_far,
-          actual.length ? this._kwh(measured / 1000) : "–",
-          actual.length ? `${t.so_far_forecast} ${this._kwh(forecastSoFar / 1000)}` : "",
-        )}
-        ${figure(t.remaining, this._kwh(numeric(remaining?.state)))}
-        ${figure(t.tomorrow, this._kwh(numeric(tomorrow?.state)))}
-      </div>
+      ${this._table(t, series, columns)}
       <div class="section-head">
         <div class="section-title">${escapeHtml(t.hourly)}</div>
         <div class="legend">
-          <span><i class="swatch line"></i>${escapeHtml(t.forecast)}</span>
-          <span><i class="swatch bar"></i>${escapeHtml(t.measured)}</span>
+          ${series.length > 1 ? legend : ""}
+          <span>${escapeHtml(this._showToday ? t.legend_marks : t.forecast)}</span>
         </div>
       </div>
       <div class="chart hourly"></div>
       <div class="section-head">
         <div class="section-title">${escapeHtml(t.accuracy)}</div>
       </div>
-      ${accuracy}
+      ${this._accuracySummary(t, series)}
       <div class="chart accuracy"></div>
       ${trained ? `<div class="footer">${escapeHtml(trained)}</div>` : ""}`;
   }
 
-  _history(error) {
-    const history = (error?.attributes?.history || []).filter((d) => d.wape_percent !== null);
-    if (!history.length) return [];
-    const last = history[history.length - 1].date;
-    const cutoff = new Date(Date.parse(`${last}T00:00:00Z`) - (this._config.days - 1) * DAY_MS)
-      .toISOString()
-      .slice(0, 10);
-    return history.filter((d) => d.date >= cutoff);
+  _accuracySummary(t, series) {
+    const rated = series.filter((s) => this._history(s.error).length);
+    if (!rated.length) return `<p class="message small">${escapeHtml(t.no_history)}</p>`;
+    return this._table(t, rated, [
+      {
+        label: t.error_yesterday,
+        cell: (s) => {
+          const yesterday = s.error.attributes.wape_percent ?? null;
+          return [
+            this._percent(yesterday),
+            yesterday === null ? "" : fill(t.per_hour, { value: this._energy(numeric(s.error.state)) }),
+          ];
+        },
+      },
+      {
+        label: fill(t.error_mean, { days: this._config.days }),
+        cell: (s) => {
+          const history = this._history(s.error);
+          // Weighted like the daily value: total deviation over total energy.
+          const deviation = history.reduce((sum, d) => sum + (d.wape_percent / 100) * d.actual_kwh, 0);
+          const measured = history.reduce((sum, d) => sum + d.actual_kwh, 0);
+          return [
+            this._percent(measured > 0 ? (100 * deviation) / measured : null),
+            fill(t.evaluated, { count: history.length }),
+          ];
+        },
+      },
+    ]);
   }
 
-  _accuracySummary(t, error) {
-    const history = this._history(error);
-    if (!history.length) return `<p class="message small">${escapeHtml(t.no_history)}</p>`;
-    // Weighted like the daily value: total deviation over total measured energy.
-    const deviation = history.reduce((s, d) => s + (d.wape_percent / 100) * d.actual_kwh, 0);
-    const measured = history.reduce((s, d) => s + d.actual_kwh, 0);
-    const mean = measured > 0 ? (100 * deviation) / measured : null;
-    const yesterday = error.attributes.wape_percent ?? null;
-    const mae = numeric(error.state);
-    const figure = (label, value, sub) => `
-      <div class="figure">
-        <div class="label">${escapeHtml(label)}</div>
-        <div class="value">${escapeHtml(value)}</div>
-        <div class="sub">${escapeHtml(sub)}</div>
-      </div>`;
-    return `
-      <div class="figures two">
-        ${figure(
-          t.error_yesterday,
-          this._percent(yesterday),
-          yesterday === null
-            ? ""
-            : `${fill(t.per_hour, { value: this._energy(mae) })} · ${fill(t.yesterday_vs, {
-                forecast: this._kwh(error.attributes.forecast_kwh),
-                actual: this._kwh(error.attributes.actual_kwh),
-              })}`,
-        )}
-        ${figure(
-          fill(t.error_mean, { days: this._config.days }),
-          this._percent(mean),
-          fill(t.evaluated, { count: history.length }),
-        )}
-      </div>`;
-  }
-
-  /** Common frame of both charts: SVG, y grid with labels, hover layer. */
+  /** Common frame of both charts: SVG, y grid with labels. */
   _frame(container, { slots, max, unit, ariaLabel }) {
     const width = Math.max(container.clientWidth || this._width - 32, 240);
     const height = 182;
@@ -461,6 +569,22 @@ class AiEnergyForecastCard extends HTMLElement {
     return { root, x, y, slotW, pad, plotH, width, height };
   }
 
+  /** Bars of several targets side by side within one slot. */
+  _bars(frame, index, values, extraClass = "") {
+    const { root, x, y, slotW, pad, plotH } = frame;
+    const width = Math.max(1, (slotW - 2) / values.length);
+    values.forEach(({ target, value }, k) => {
+      if (value === undefined || value === null) return;
+      const top = y(value);
+      root.append(
+        svg("path", {
+          class: `bar ${target} ${extraClass}`,
+          d: barPath(x(index) + 1 + k * width, top, width, pad.top + plotH - top),
+        }),
+      );
+    });
+  }
+
   /** Highlight the slot under the pointer and show a tooltip for it. */
   _hover(container, frame, slots, html) {
     const { root, x, slotW, pad, plotH } = frame;
@@ -476,6 +600,10 @@ class AiEnergyForecastCard extends HTMLElement {
     tip.className = "tip";
     container.append(tip);
 
+    const hide = () => {
+      highlight.setAttribute("visibility", "hidden");
+      tip.style.display = "none";
+    };
     const show = (event) => {
       const bounds = root.getBoundingClientRect();
       const index = Math.floor((event.clientX - bounds.left - pad.left) / slotW);
@@ -489,47 +617,71 @@ class AiEnergyForecastCard extends HTMLElement {
       const left = Math.min(Math.max(center - tip.offsetWidth / 2, 0), bounds.width - tip.offsetWidth);
       tip.style.left = `${left}px`;
     };
-    const hide = () => {
-      highlight.setAttribute("visibility", "hidden");
-      tip.style.display = "none";
-    };
     root.addEventListener("pointermove", show);
     root.addEventListener("pointerdown", show);
     root.addEventListener("pointerleave", hide);
   }
 
-  _drawHourly(t, today, tomorrow) {
+  _drawHourly(t, series) {
     const container = this.shadowRoot.querySelector(".chart.hourly");
-    const hours = [...(today.attributes.forecast || []), ...(tomorrow?.attributes?.forecast || [])];
+    const forecastOf = (s) => [
+      ...(this._showToday ? s.today.attributes.forecast || [] : []),
+      ...(this._showTomorrow ? s.tomorrow?.attributes?.forecast || [] : []),
+    ];
+    // All targets share the same hours; take them from the longest series.
+    const hours = series
+      .map(forecastOf)
+      .reduce((a, b) => (b.length > a.length ? b : a), [])
+      .map((h) => h.start);
     if (!hours.length) return;
-    const actual = new Map((today.attributes.actual || []).map((h) => [h.start, h.energy_wh]));
-    const max = Math.max(...hours.map((h) => h.energy_wh), ...actual.values(), 1);
+    const lookup = series.map((s) => ({
+      target: s.target,
+      forecast: new Map(forecastOf(s).map((h) => [h.start, h.energy_wh])),
+      actual: new Map(
+        (this._showToday ? s.today.attributes.actual || [] : []).map((h) => [h.start, h.energy_wh]),
+      ),
+    }));
+    const max = Math.max(
+      1,
+      ...lookup.flatMap((l) => [...l.forecast.values(), ...l.actual.values()]),
+    );
     const kwh = max >= 1000;
+    const scale = kwh ? 1000 : 1;
     const frame = this._frame(container, {
       slots: hours.length,
-      max: kwh ? max / 1000 : max,
+      max: max / scale,
       unit: kwh ? "kWh" : "Wh",
       ariaLabel: `${t.forecast} / ${t.measured}`,
     });
-    const scale = kwh ? 1000 : 1;
     const { root, x, y, slotW, pad, plotH, height } = frame;
-    const barW = Math.max(1, slotW - 2);
 
-    // Measured energy as bars, the forecast as a line on top.
-    hours.forEach((h, i) => {
-      const value = actual.get(h.start);
-      if (value === undefined) return;
-      const top = y(value / scale);
-      root.append(svg("path", { class: "bar", d: barPath(x(i) + 1, top, barW, pad.top + plotH - top) }));
+    // Measured energy as translucent bars, the forecasts as lines on top.
+    const withActual = lookup.filter((l) => l.actual.size);
+    hours.forEach((start, i) => {
+      this._bars(
+        frame,
+        i,
+        withActual.map((l) => ({
+          target: l.target,
+          value: l.actual.has(start) ? l.actual.get(start) / scale : undefined,
+        })),
+        "measured",
+      );
     });
-    const points = hours.map((h, i) => `${x(i) + slotW / 2},${y(h.energy_wh / scale)}`);
-    root.append(svg("polyline", { class: "line", points: points.join(" ") }));
+    for (const l of lookup) {
+      const points = hours
+        .map((start, i) =>
+          l.forecast.has(start) ? `${x(i) + slotW / 2},${y(l.forecast.get(start) / scale)}` : null,
+        )
+        .filter(Boolean);
+      root.append(svg("polyline", { class: `line ${l.target}`, points: points.join(" ") }));
+    }
 
     // Hour labels, day boundary and the current time.
-    const narrow = frame.width < 380;
+    const narrow = frame.width / hours.length < 8;
     let lastDate = null;
-    hours.forEach((h, i) => {
-      const { date, hour } = localParts(h.start);
+    hours.forEach((start, i) => {
+      const { date, hour } = localParts(start);
       if (date !== lastDate) {
         if (lastDate !== null) {
           root.append(svg("line", { class: "day", x1: x(i), x2: x(i), y1: pad.top, y2: pad.top + plotH }));
@@ -550,12 +702,12 @@ class AiEnergyForecastCard extends HTMLElement {
     });
 
     const now = Date.now();
-    const current = hours.findIndex((h) => {
-      const start = Date.parse(h.start);
-      return start <= now && now < start + HOUR_MS;
+    const current = hours.findIndex((start) => {
+      const begin = Date.parse(start);
+      return begin <= now && now < begin + HOUR_MS;
     });
     if (current >= 0) {
-      const nowX = x(current) + ((now - Date.parse(hours[current].start)) / HOUR_MS) * slotW;
+      const nowX = x(current) + ((now - Date.parse(hours[current])) / HOUR_MS) * slotW;
       root.append(
         svg("line", { class: "now", x1: nowX, x2: nowX, y1: pad.top, y2: pad.top + plotH }),
         svg("text", { class: "axis now-label", x: nowX, y: pad.top - 4, "text-anchor": "middle" }, t.now),
@@ -563,51 +715,58 @@ class AiEnergyForecastCard extends HTMLElement {
     }
 
     this._hover(container, frame, hours.length, (i) => {
-      const h = hours[i];
-      const { date, hour } = localParts(h.start);
-      const measured = actual.get(h.start);
+      const start = hours[i];
+      const { date, hour } = localParts(start);
+      const rows = lookup
+        .map((l) => {
+          const name = lookup.length > 1 ? `${t[l.target]} ` : "";
+          const forecast = l.forecast.get(start);
+          const measured = l.actual.get(start);
+          return `
+            <div><i class="dot ${l.target}"></i>${escapeHtml(name + t.forecast)}
+              <b>${this._energy(forecast)}</b></div>
+            ${
+              measured === undefined
+                ? ""
+                : `<div><i class="dot ${l.target} measured"></i>${escapeHtml(name + t.measured)}
+                    <b>${this._energy(measured)}</b></div>`
+            }`;
+        })
+        .join("");
       return `
         <div class="tip-title">${escapeHtml(this._dateLabel(date, { weekday: "short" }))}
-          ${hour}:00–${(hour + 1) % 24}:00</div>
-        <div><i class="swatch line"></i>${escapeHtml(t.forecast)} <b>${this._energy(h.energy_wh)}</b></div>
-        ${
-          measured === undefined
-            ? ""
-            : `<div><i class="swatch bar"></i>${escapeHtml(t.measured)} <b>${this._energy(measured)}</b></div>`
-        }`;
+          ${hour}:00–${(hour + 1) % 24}:00</div>${rows}`;
     });
   }
 
-  _drawAccuracy(t, error) {
+  _drawAccuracy(t, series) {
     const container = this.shadowRoot.querySelector(".chart.accuracy");
-    const history = this._history(error);
-    if (!history.length) return;
+    const rated = series
+      .map((s) => ({ target: s.target, history: this._history(s.error) }))
+      .filter((r) => r.history.length);
+    if (!rated.length) return;
     // A fixed run of calendar days, so days without evaluation show as gaps.
     const days = this._config.days;
-    const lastMs = Date.parse(`${history[history.length - 1].date}T00:00:00Z`);
+    const last = rated.map((r) => r.history[r.history.length - 1].date).sort().pop();
+    const lastMs = Date.parse(`${last}T00:00:00Z`);
     const dates = Array.from({ length: days }, (_, i) =>
       new Date(lastMs - (days - 1 - i) * DAY_MS).toISOString().slice(0, 10),
     );
-    const byDate = new Map(history.map((d) => [d.date, d]));
-    const max = Math.max(...history.map((d) => d.wape_percent), 10);
-    const frame = this._frame(container, {
-      slots: days,
-      max,
-      unit: "%",
-      ariaLabel: t.accuracy,
-    });
-    const { root, x, y, slotW, pad, plotH, height } = frame;
-    const barW = Math.max(1, slotW - 2);
+    const byDate = rated.map((r) => ({
+      target: r.target,
+      days: new Map(r.history.map((d) => [d.date, d])),
+    }));
+    const max = Math.max(10, ...rated.flatMap((r) => r.history.map((d) => d.wape_percent)));
+    const frame = this._frame(container, { slots: days, max, unit: "%", ariaLabel: t.accuracy });
+    const { root, x, slotW, height } = frame;
     const labelEvery = Math.ceil(days / Math.max(2, Math.floor(frame.width / 70)));
 
     dates.forEach((date, i) => {
-      const day = byDate.get(date);
-      if (day) {
-        const top = y(day.wape_percent);
-        root.append(
-          svg("path", { class: "bar error", d: barPath(x(i) + 1, top, barW, pad.top + plotH - top) }),
-        );
-      }
+      this._bars(
+        frame,
+        i,
+        byDate.map((b) => ({ target: b.target, value: b.days.get(date)?.wape_percent })),
+      );
       if ((days - 1 - i) % labelEvery === 0) {
         root.append(
           svg(
@@ -620,57 +779,72 @@ class AiEnergyForecastCard extends HTMLElement {
     });
 
     this._hover(container, frame, days, (i) => {
-      const day = byDate.get(dates[i]);
-      if (!day) return null;
+      const date = dates[i];
+      const rows = byDate
+        .map((b) => {
+          const day = b.days.get(date);
+          if (!day) return "";
+          const name = byDate.length > 1 ? `${t[b.target]}: ` : "";
+          return `
+            <div><i class="dot ${b.target}"></i>${escapeHtml(name + t.error)}
+              <b>${this._percent(day.wape_percent)}</b></div>
+            <div class="indent">${escapeHtml(t.forecast)} <b>${this._kwh(day.forecast_kwh)}</b>
+              · ${escapeHtml(t.measured)} <b>${this._kwh(day.actual_kwh)}</b></div>
+            <div class="indent">${escapeHtml(t.mae)} <b>${this._energy(day.mae_wh)}</b></div>`;
+        })
+        .join("");
+      if (!rows.trim()) return null;
       return `
-        <div class="tip-title">${escapeHtml(this._dateLabel(day.date, { weekday: "short", day: "numeric", month: "numeric" }))}</div>
-        <div>${escapeHtml(t.error)} <b>${this._percent(day.wape_percent)}</b></div>
-        <div>${escapeHtml(t.forecast)} <b>${this._kwh(day.forecast_kwh)}</b></div>
-        <div>${escapeHtml(t.measured)} <b>${this._kwh(day.actual_kwh)}</b></div>
-        <div>${escapeHtml(t.mae)} <b>${this._energy(day.mae_wh)}</b></div>`;
+        <div class="tip-title">${escapeHtml(
+          this._dateLabel(date, { weekday: "short", day: "numeric", month: "numeric" }),
+        )}</div>${rows}`;
     });
   }
 }
 
 const STYLES = `
   :host {
-    --aef-forecast: #257de0;
-    --aef-actual: #f47230;
-    --aef-error: #6a4ce2;
+    --aef-pv: #f47230;
+    --aef-consumption: #257de0;
     display: block;
   }
   :host([dark]) {
-    --aef-forecast: #338ced;
-    --aef-actual: #e76624;
-    --aef-error: #9887ef;
+    --aef-pv: #e76624;
+    --aef-consumption: #338ced;
   }
   ha-card { padding: 16px; }
-  .header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   .title { font-size: 1.25rem; font-weight: 500; color: var(--primary-text-color); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip {
     font-size: 0.75rem; padding: 2px 10px; border-radius: 12px; cursor: help;
     color: var(--secondary-text-color); border: 1px solid var(--divider-color);
   }
-  .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px; margin: 16px 0 8px; }
-  .figures.two { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-top: 4px; }
-  .figure .label { font-size: 0.8rem; color: var(--secondary-text-color); }
-  .figure .value { font-size: 1.5rem; font-weight: 500; color: var(--primary-text-color); line-height: 1.3; }
-  .figure .sub { font-size: 0.75rem; color: var(--secondary-text-color); }
+  .table { display: grid; gap: 4px 12px; align-items: start; margin: 16px 0 8px; }
+  .table .label { font-size: 0.8rem; color: var(--secondary-text-color); }
+  .table .value { font-size: 1.5rem; font-weight: 500; color: var(--primary-text-color); line-height: 1.3; white-space: nowrap; }
+  .table .unit { font-size: 0.8rem; font-weight: 400; color: var(--secondary-text-color); margin-left: 3px; }
+  .table .sub { font-size: 0.75rem; color: var(--secondary-text-color); }
+  .row-head { font-size: 0.85rem; color: var(--primary-text-color); padding-top: 0.45rem; white-space: nowrap; }
   .section-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 16px; }
   .section-title { font-size: 0.9rem; font-weight: 500; color: var(--primary-text-color); }
-  .legend { display: flex; gap: 12px; font-size: 0.8rem; color: var(--secondary-text-color); }
-  .swatch { display: inline-block; vertical-align: middle; margin-right: 6px; }
-  .swatch.line { width: 14px; height: 2px; border-radius: 1px; background: var(--aef-forecast); }
-  .swatch.bar { width: 8px; height: 10px; border-radius: 2px 2px 0 0; background: var(--aef-actual); }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8rem; color: var(--secondary-text-color); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .dot.pv { background: var(--aef-pv); }
+  .dot.consumption { background: var(--aef-consumption); }
+  .dot.measured { opacity: 0.45; }
   .chart { position: relative; margin-top: 8px; touch-action: pan-y; }
   .chart svg { display: block; overflow: visible; }
   .grid { stroke: var(--divider-color); stroke-width: 1; }
   .day { stroke: var(--secondary-text-color); stroke-width: 1; opacity: 0.5; }
   .axis { fill: var(--secondary-text-color); font-size: 11px; font-family: inherit; }
   .axis.strong { fill: var(--primary-text-color); font-weight: 500; }
-  .bar { fill: var(--aef-actual); }
-  .bar.error { fill: var(--aef-error); }
-  .line { fill: none; stroke: var(--aef-forecast); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .bar.pv { fill: var(--aef-pv); }
+  .bar.consumption { fill: var(--aef-consumption); }
+  .bar.measured { opacity: 0.45; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .line.pv { stroke: var(--aef-pv); }
+  .line.consumption { stroke: var(--aef-consumption); }
   .now { stroke: var(--primary-text-color); stroke-width: 1; opacity: 0.6; }
   .now-label { fill: var(--primary-text-color); }
   .hover { fill: var(--primary-text-color); opacity: 0.08; pointer-events: none; }
@@ -682,6 +856,7 @@ const STYLES = `
   }
   .tip-title { font-weight: 500; }
   .tip b { font-weight: 500; margin-left: 4px; }
+  .tip .indent { padding-left: 16px; color: var(--secondary-text-color); }
   .message { color: var(--secondary-text-color); margin: 16px 0 0; }
   .message.small { font-size: 0.85rem; margin-top: 4px; }
   .footer { margin-top: 12px; font-size: 0.75rem; color: var(--secondary-text-color); text-align: right; }

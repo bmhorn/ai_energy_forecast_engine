@@ -191,16 +191,19 @@ einfügen:
 
 ```yaml
 type: custom:ai-energy-forecast-card
-target: pv            # oder consumption
+target: both          # pv, consumption oder both
+period: both          # today, tomorrow oder both
 ```
 
 Die Karte zeigt:
 
 - **Kennzahlen:** Prognose für heute, bisher gemessene Energie im Vergleich
-  zur Prognose für dieselben Stunden, Rest des Tages und morgen.
-- **Stundenwerte:** die Prognose für heute und morgen als Linie, die
-  gemessenen Stunden von heute als Balken. Beim Darüberfahren erscheinen die
-  genauen Werte.
+  zur Prognose für dieselben Stunden, Rest des Tages und morgen. Bei PV und
+  Verbrauch zusammen steht jede Größe in einer eigenen Zeile.
+- **Stundenwerte:** die Prognose als Linie, die gemessenen Stunden von heute
+  als halbtransparente Balken. PV ist orange, Verbrauch blau. So ist auf
+  einen Blick zu sehen, wann die PV-Anlage den Verbrauch deckt. Beim
+  Darüberfahren erscheinen die genauen Werte.
 - **Genauigkeit:** den Fehler der Vortagesprognose für jeden Tag (siehe
   *Prognosefehler gestern (Prozent)*) und den Mittelwert über den Zeitraum.
 - **Modell und Training:** das aktive Modell und den Zeitpunkt des letzten
@@ -208,9 +211,10 @@ Die Karte zeigt:
 
 | Option | Standard | Beschreibung |
 | --- | --- | --- |
-| `target` | `pv` | `pv` oder `consumption`. |
+| `target` | `pv` | `pv`, `consumption` oder `both` für PV und Verbrauch zusammen. |
+| `period` | `both` | `today`, `tomorrow` oder `both` für heute und morgen. Bestimmt die Kennzahlen und den Zeitraum des Stundendiagramms. |
 | `device_id` | | Nur bei mehreren Einträgen der Integration: das Gerät des gewünschten Eintrags. |
-| `title` | *PV-Prognose* bzw. *Verbrauchsprognose* | Eigener Titel. |
+| `title` | *PV-Prognose*, *Verbrauchsprognose* bzw. *Energieprognose* | Eigener Titel. |
 | `days` | `30` | Tage im Genauigkeitsdiagramm (7 bis 31). |
 
 Die Karte findet ihre Sensoren selbst, auch wenn du die Entitäten umbenannt
