@@ -41,6 +41,9 @@ Target = Literal["pv", "consumption"]
 # with large values (temperature) are not favored over small ones (sun index).
 RIDGE_LAMBDA = 0.01
 VALIDATION_DAYS = 7
+# Weeks at the end of the history on which the PV models are compared.
+BACKTEST_WEEKS = 4
+MIN_BACKTEST_WEEKS = 2
 MIN_DAYS_FOR_ML = 14
 PV_BASELINE_DAYS = 14
 CONSUMPTION_BASELINE_DAYS = 28
@@ -468,16 +471,8 @@ def train(
         metrics["reason"] = f"less than {MIN_DAYS_FOR_ML} days of history"
         return TrainResult(profile, metrics, candidates)
 
-    if target == "pv":
-        known = [
-            (hour, value)
-            for hour, value, ok in zip(hours, values, usable, strict=True)
-            if ok and has_radiation(hour)
-        ]
-        if len(known) >= MIN_DAYS_FOR_ML * 24:
-            candidates["radiation"] = _fit_radiation(
-                [hour for hour, _ in known], [value for _, value in known]
-            )
+    if target == "pv" and (radiation := _radiation_candidate(hours, values, usable)):
+        candidates["radiation"] = radiation
 
     split = hours[-1].start - timedelta(days=VALIDATION_DAYS)
     idx = next(i for i, h in enumerate(hours) if h.start > split)
@@ -496,9 +491,23 @@ def train(
     mae_profile = validate("profile")
     mae_ridge = validate("ridge")
     metrics["validation_mae_profile_wh"] = _round(mae_profile)
+    ridge_won = mae_ridge is not None and (
+        mae_profile is None or mae_ridge < mae_profile
+    )
+    if "radiation" in candidates:
+        metrics.update(
+            _backtest_radiation(
+                "ridge" if ridge_won else "profile",
+                hours,
+                values,
+                limits=limits,
+                usable=usable,
+                location=location,
+            )
+        )
     metrics["validation_mae_ridge_wh"] = _round(mae_ridge)
 
-    if mae_ridge is not None and (mae_profile is None or mae_ridge < mae_profile):
+    if ridge_won:
         try:
             metrics["selected"] = "ridge"
             return TrainResult(fit("ridge", len(hours)), metrics, candidates)
@@ -508,6 +517,74 @@ def train(
     metrics["selected"] = "profile"
     metrics["reason"] = "ridge model did not beat the baseline"
     return TrainResult(profile, metrics, candidates)
+
+
+def _radiation_candidate(
+    hours: Sequence[HourInput], values: Sequence[float], usable: Sequence[bool]
+) -> dict[str, Any] | None:
+    """Fit the radiation model if the radiation of enough hours is known."""
+    known = [
+        (hour, value)
+        for hour, value, ok in zip(hours, values, usable, strict=True)
+        if ok and has_radiation(hour)
+    ]
+    if len(known) < MIN_DAYS_FOR_ML * 24:
+        return None
+    return _fit_radiation([hour for hour, _ in known], [value for _, value in known])
+
+
+def _backtest_radiation(
+    standard: str,
+    hours: Sequence[HourInput],
+    values: Sequence[float],
+    *,
+    limits: Sequence[float | None],
+    usable: Sequence[bool],
+    location: Location,
+) -> dict[str, Any]:
+    """Compare the radiation model with the standard one on the last weeks.
+
+    Each week is predicted by models that only know the time before it. Hours
+    without known radiation are left out for both models.
+    """
+    known = [index for index, hour in enumerate(hours) if has_radiation(hour)]
+    end = hours[-1].start
+    errors = {"radiation": 0.0, standard: 0.0}
+    compared = weeks = 0
+    for week in range(BACKTEST_WEEKS):
+        week_end = end - timedelta(days=7 * week)
+        week_start = week_end - timedelta(days=7)
+        past = [i for i in known if hours[i].start <= week_start and usable[i]]
+        test = [i for i in known if week_start < hours[i].start <= week_end]
+        if len(past) < MIN_DAYS_FOR_ML * 24 or not test:
+            continue
+        past_hours = [hours[i] for i in past]
+        past_values = [values[i] for i in past]
+        try:
+            models = {
+                "radiation": _fit_radiation(past_hours, past_values),
+                standard: (_fit_ridge if standard == "ridge" else _fit_profile)(
+                    "pv", past_hours, past_values, location
+                ),
+            }
+        except ValueError:
+            continue
+        for kind, model in models.items():
+            predicted = predict(
+                model, [hours[i] for i in test], location, [limits[i] for i in test]
+            )
+            errors[kind] += sum(
+                abs(p - values[i]) for p, i in zip(predicted, test, strict=True)
+            )
+        compared += len(test)
+        weeks += 1
+    if weeks < MIN_BACKTEST_WEEKS:
+        return {}
+    return {
+        "backtest_weeks": weeks,
+        "backtest_mae_standard_wh": _round(errors[standard] / compared),
+        "backtest_mae_radiation_wh": _round(errors["radiation"] / compared),
+    }
 
 
 def _round(value: float | None) -> float | None:

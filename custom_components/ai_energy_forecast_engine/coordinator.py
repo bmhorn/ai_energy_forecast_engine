@@ -41,7 +41,14 @@ from homeassistant.util.unit_conversion import (
     TemperatureConverter,
 )
 
-from .battery import BatteryForecast, BatterySettings, learn_battery, simulate
+from .battery import (
+    BatteryForecast,
+    BatterySettings,
+    learn_battery,
+    learn_direct_share,
+    learn_idle_loss,
+    simulate,
+)
 from .const import (
     CANDIDATE_MIN_DAYS,
     CONF_AC_LIMIT,
@@ -76,6 +83,7 @@ from .const import (
     LEARNED_CAPACITY_RANGE,
     LEARNED_PEAK_MARGIN,
     LOGGER,
+    MAX_LEARNED_IDLE_LOSS,
     MIN_LEARNED_EFFICIENCY,
     RETRAIN_INTERVAL,
     STORAGE_MINOR_VERSION,
@@ -465,6 +473,8 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         )
         # The configured values are the starting point until enough has been
         # measured; implausible results (e.g. wrong sensors) are ignored.
+        direct_share = 1.0
+        idle_loss = 0.0
         if learned := self.stored.get("battery"):
             low, high = LEARNED_CAPACITY_RANGE
             if (
@@ -473,6 +483,14 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             ):
                 capacity = learned["capacity_wh"]
                 efficiency = learned["efficiency"]
+                # Only used together: without the direct share, too little is
+                # charged, which the missing loss partly makes up for.
+                share = learned.get("direct_share")
+                loss = learned.get("idle_loss_percent_per_hour")
+                if share is not None:
+                    direct_share = share
+                    if loss is not None and loss <= MAX_LEARNED_IDLE_LOSS:
+                        idle_loss = loss / 100 * capacity
         release_soc = None
         released = True
         if entity_id := config.get(CONF_BATTERY_RELEASE_ENTITY):
@@ -490,6 +508,8 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             ac_limit_w=self._ac_limit_w(),
             release_soc=release_soc,
             released=released,
+            direct_share=direct_share,
+            idle_loss_w=idle_loss,
         )
 
     def _ac_limit_w(self) -> float | None:
@@ -723,9 +743,17 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         )
 
     def radiation_is_better(self) -> bool:
-        """Return whether the radiation model had the better real forecasts."""
+        """Return whether the radiation model forecasts better.
+
+        Real forecasts decide once there are enough of them, until then the
+        backtest on the history.
+        """
         days, radiation, standard = self.radiation_comparison()
-        return days >= CANDIDATE_MIN_DAYS and radiation < standard
+        if days >= CANDIDATE_MIN_DAYS:
+            return radiation < standard
+        metrics = self.stored["metrics"].get(TARGET_PV) or {}
+        backtest = metrics.get("backtest_mae_radiation_wh")
+        return backtest is not None and backtest < metrics["backtest_mae_standard_wh"]
 
     def _correct_today(
         self,
@@ -775,8 +803,10 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         models: dict[str, Any] = {}
         candidates: dict[str, Any] = {}
         metrics: dict[str, Any] = {}
+        energies: dict[str, dict[datetime, float]] = {}
         for target, entity_id in self.targets.items():
             energy = await self._async_target_history(target, entity_id, start, end)
+            energies[target] = energy
             hours = sorted(energy)
             inputs = [
                 hour_input(
@@ -804,7 +834,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         self.stored["metrics"] = metrics
         self.stored["trained_at"] = now.isoformat()
         self.stored["trained_config"] = self.training_config
-        self.stored["battery"] = await self._async_learn_battery(start, end)
+        self.stored["battery"] = await self._async_learn_battery(start, end, energies)
         self._update_limit_issue()
         for target in (TARGET_PV, TARGET_CONSUMPTION):
             if target not in self.targets:
@@ -813,9 +843,12 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                 )
 
     async def _async_learn_battery(
-        self, start: datetime, end: datetime
+        self,
+        start: datetime,
+        end: datetime,
+        energies: dict[str, dict[datetime, float]],
     ) -> dict[str, Any] | None:
-        """Learn the battery's real capacity and efficiency, None without data."""
+        """Learn the battery's real properties and use, None without data."""
         if not (meters := self.battery_meters):
             return None
         soc_entity, charge, discharge = meters
@@ -834,16 +867,32 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             for row in stats.get(soc_entity, [])
             if row.get("mean") is not None
         }
-        energy = await self._async_energy_histories([charge, discharge], start, end)
+        export = self.config.get(CONF_GRID_EXPORT_ENTITY)
+        energy = await self._async_energy_histories(
+            [charge, discharge, *([export] if export else [])], start, end
+        )
         learned = await self.hass.async_add_executor_job(
             learn_battery, mean_soc, energy[charge], energy[discharge]
         )
         if learned is None:
             return None
+        idle_loss = learn_idle_loss(mean_soc, energy[charge], energy[discharge])
+        direct_share = learn_direct_share(
+            mean_soc,
+            energy[charge],
+            energy[discharge],
+            pv=energies.get(TARGET_PV, {}),
+            consumption=energies.get(TARGET_CONSUMPTION, {}),
+            exported=energy[export] if export else {},
+        )
         return {
             "capacity_wh": round(learned.capacity_wh),
             "efficiency": round(learned.efficiency, 3),
             "windows": learned.windows,
+            "idle_loss_percent_per_hour": (
+                None if idle_loss is None else round(idle_loss, 3)
+            ),
+            "direct_share": None if direct_share is None else round(direct_share, 2),
         }
 
     def _update_limit_issue(self) -> None:

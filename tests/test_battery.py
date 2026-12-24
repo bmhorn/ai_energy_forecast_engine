@@ -1,5 +1,6 @@
 """Tests of the battery forecast."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -16,6 +17,8 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 from custom_components.ai_energy_forecast_engine.battery import (
     BatterySettings,
     learn_battery,
+    learn_direct_share,
+    learn_idle_loss,
     simulate,
 )
 from custom_components.ai_energy_forecast_engine.const import (
@@ -322,6 +325,72 @@ async def test_config_flow_battery(
         assert result["errors"] == {"base": error}
 
 
+def test_direct_share_and_idle_loss() -> None:
+    """Part of the PV energy charges although the house could use it."""
+    settings = BatterySettings(
+        capacity_wh=10000, efficiency=1.0, direct_share=0.6, idle_loss_w=100
+    )
+    result = simulate(
+        START,
+        50,
+        hours=[START + timedelta(hours=i) for i in range(2)],
+        pv_wh=[1000, 0],
+        consumption_wh=[1000, 0],
+        settings=settings,
+    )
+    first, second = result.hours
+    # 600 Wh directly, 400 Wh through the battery, nothing from the grid.
+    assert (first.charge_wh, first.discharge_wh) == (400, 400)
+    assert (first.grid_import_wh, first.grid_export_wh) == (0, 0)
+    assert first.soc == pytest.approx(50)
+    # The loss counts only at rest.
+    assert second.soc == pytest.approx(49)
+
+    # While the discharge is locked, the grid supplies the difference.
+    locked = simulate(
+        START,
+        50,
+        hours=[START],
+        pv_wh=[1000],
+        consumption_wh=[1000],
+        settings=replace(settings, release_soc=60, released=False),
+    ).hours[0]
+    assert (locked.charge_wh, locked.grid_import_wh) == (400, 400)
+    assert locked.soc == pytest.approx(54)
+
+
+def test_learn_idle_loss() -> None:
+    hours = [START + timedelta(hours=i) for i in range(20 * 24)]
+    # 18 hours of rest a day at 0.25 % per hour, then charging.
+    soc = {h: 50 - 0.25 * (i % 24) for i, h in enumerate(hours)}
+    charged = {h: 0.0 if i % 24 < 18 else 100.0 for i, h in enumerate(hours)}
+    idle = dict.fromkeys(hours, 0.0)
+    assert learn_idle_loss(soc, charged, idle) == pytest.approx(0.25)
+    # Too little rest, or hours without meter values.
+    few = dict(list(soc.items())[:48])
+    assert learn_idle_loss(few, charged, idle) is None
+    assert learn_idle_loss(soc, {}, {}) is None
+    # Gaps end a rest.
+    gaps = {h: v for i, (h, v) in enumerate(soc.items()) if i % 4}
+    assert learn_idle_loss(gaps, charged, idle) is None
+
+
+def test_learn_direct_share() -> None:
+    hours = [START + timedelta(hours=i) for i in range(200)]
+    soc = dict.fromkeys(hours, 50.0)
+    idle = dict.fromkeys(hours, 0.0)
+    meters = {
+        "pv": dict.fromkeys(hours, 500.0),
+        "consumption": dict.fromkeys(hours, 400.0),
+        "exported": dict.fromkeys(hours, 20.0),
+    }
+    charged = dict.fromkeys(hours, 240.0)
+    assert learn_direct_share(soc, charged, idle, **meters) == pytest.approx(0.6)
+    # A full battery and hours with discharge tell nothing.
+    assert learn_direct_share(charged, charged, idle, **meters) is None
+    assert learn_direct_share(soc, charged, charged, **meters) is None
+
+
 @pytest.mark.usefixtures("battery_states")
 async def test_battery_settings_from_entities(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(
@@ -394,6 +463,21 @@ async def test_battery_settings_release_limit_and_learning(hass: HomeAssistant) 
     coordinator.stored["battery"] = {"capacity_wh": 8000, "efficiency": 0.85}
     settings = coordinator.battery_settings()
     assert (settings.capacity_wh, settings.efficiency) == (8000, 0.85)
+    assert (settings.direct_share, settings.idle_loss_w) == (1.0, 0.0)
+    learned = {
+        "capacity_wh": 8000,
+        "efficiency": 0.85,
+        "direct_share": 0.7,
+        "idle_loss_percent_per_hour": 0.25,
+    }
+    for changes, expected in (
+        ({}, (0.7, 20)),
+        ({"direct_share": None}, (1.0, 0.0)),  # the loss alone makes it worse
+        ({"idle_loss_percent_per_hour": 5}, (0.7, 0.0)),
+    ):
+        coordinator.stored["battery"] = learned | changes
+        settings = coordinator.battery_settings()
+        assert (settings.direct_share, settings.idle_loss_w) == expected
     # Implausible results are ignored.
     coordinator.stored["battery"] = {"capacity_wh": 800, "efficiency": 0.85}
     assert coordinator.battery_settings().capacity_wh == 10000

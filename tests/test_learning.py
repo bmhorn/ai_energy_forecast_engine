@@ -23,7 +23,7 @@ from custom_components.ai_energy_forecast_engine.diagnostics import (
 )
 from custom_components.ai_energy_forecast_engine.open_meteo import OPEN_METEO_URL
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 from .conftest import NOW, PV_ENTITY, pv_wh
 
@@ -81,6 +81,31 @@ async def test_refuted_limit_entity_raises_an_issue(
     await entry.runtime_data.async_retrain()
     assert issue_registry.async_get_issue(DOMAIN, issue) is None
     assert entry.runtime_data.current_pv_limit_wh() == 1200
+
+
+async def test_today_uses_measured_energy(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    freezer.move_to(NOW)
+    entry = await _setup(hass, {})
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.entry_id}_pv_today"
+    )
+    monkeypatch.setattr("tests.conftest.pv_wh", lambda hour: pv_wh(hour) / 2)
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    data = entry.runtime_data.data
+    current = NOW.replace(minute=0)
+    rest = sum(
+        value
+        for hour, value in data.hourly["pv"].items()
+        if current <= hour < current + timedelta(hours=12)
+    )
+    measured = sum(data.actual["pv"].values())
+    assert float(state.state) == pytest.approx((measured + rest) / 1000, abs=0.01)
 
 
 async def test_intraday_correction(
@@ -150,6 +175,13 @@ async def test_radiation_model_takes_over_after_proving_itself(
         }
 
     accuracy = coordinator.stored["accuracy"]
+    backtest = coordinator.stored["metrics"]["pv"]
+    backtest["backtest_mae_standard_wh"] = 100
+    for backtest_mae, expected in ((90, "radiation"), (110, "ridge")):
+        backtest["backtest_mae_radiation_wh"] = backtest_mae
+        await coordinator.async_refresh()
+        assert coordinator.data.models["pv"] == expected
+    # Enough real forecasts outweigh the backtest.
     for days, radiation_mae, expected in (
         (13, 50, "ridge"),  # better, but not for long enough
         (14, 150, "ridge"),  # long enough, but worse

@@ -69,6 +69,16 @@ async def test_setup_creates_sensors(
 
     today = _state(hass, config_entry, "pv_today")
     assert float(today.state) > 10
+    # Measured until now, forecast for the rest of the day.
+    measured = {h["start"]: h["energy_wh"] for h in today.attributes["actual"]}
+    assert float(today.state) == pytest.approx(
+        sum(
+            measured.get(h["start"], h["energy_wh"])
+            for h in today.attributes["forecast"]
+        )
+        / 1000,
+        abs=0.002,
+    )
     assert today.attributes["unit_of_measurement"] == "kWh"
     assert len(today.attributes["forecast"]) == 24
     # Measured values of the finished hours of today (00:00-12:00 local).

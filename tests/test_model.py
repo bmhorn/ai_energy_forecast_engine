@@ -207,9 +207,18 @@ def _radiation_data(days: int) -> tuple[list[HourInput], list[float]]:
 def test_radiation_model_is_trained_as_candidate() -> None:
     hours, pv = _radiation_data(30)
     result = train("pv", hours, pv, BERLIN)
-    # Never selected here: the coordinator compares real forecasts first.
+    # Never selected here: the coordinator decides, first by the backtest.
     assert result.model["kind"] in ("profile", "ridge")
     assert set(result.candidates) == {"profile", "radiation"}
+    metrics = result.metrics
+    assert metrics["backtest_weeks"] == 2
+    assert (
+        metrics["backtest_mae_radiation_wh"] < 0.5 * metrics["backtest_mae_standard_wh"]
+    )
+    # One week to compare is not enough.
+    short = train("pv", hours[: 22 * 24], pv[: 22 * 24], BERLIN)
+    assert "radiation" in short.candidates
+    assert "backtest_weeks" not in short.metrics
     model = json.loads(json.dumps(result.candidates["radiation"]))
     predicted = predict(model, hours, BERLIN)
     assert mean_absolute_error(predicted, pv) < 30

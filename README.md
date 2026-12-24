@@ -137,8 +137,18 @@ braucht den PV-Sensor und einen Verbrauch (Sensor oder Netzbilanz).
 [Netzbilanz](#verbrauch-aus-der-netzbilanz) Sensoren für Batterie-Ladung und
 -Entladung eingetragen und hat der Akkustand eine Langzeitstatistik, lernt die
 Integration beide Werte täglich aus den Messdaten. Weicht die gelernte
-Kapazität um mehr als die Hälfte von der eingetragenen ab, gilt weiter der
-Startwert.
+Kapazität um mehr als die Hälfte von der eingetragenen ab, gelten weiter die
+Startwerte.
+
+Aus denselben Daten lernt die Integration zwei weitere Werte:
+
+- **Verlust im Stillstand:** Selbstentladung und Eigenverbrauch der Elektronik,
+  solange der Akku weder lädt noch entlädt.
+- **Direktverbrauch:** welcher Teil des PV-Stroms wirklich sofort im Haus
+  verbraucht wird. Das ist weniger, als Stundenwerte vermuten lassen, weil
+  Wolken und Geräte innerhalb der Stunde wechseln. Der Rest lädt den Akku.
+
+Die gelernten Werte stehen in der Diagnosedatei unter `learned_battery`.
 
 **Entladefreigabe:** Manche Regelungen zur Nulleinspeisung entladen den Akku
 in Zyklen: Er wird erst ab einem bestimmten Ladestand freigegeben und danach
@@ -186,7 +196,7 @@ Für PV und Verbrauch gibt es jeweils diese Sensoren:
 
 | Sensor | Einheit | Bedeutung |
 | --- | --- | --- |
-| Prognose heute | kWh | Erwartete Energie für den ganzen heutigen Tag. |
+| Prognose heute | kWh | Erwartete Energie für den ganzen heutigen Tag: Messwerte der abgeschlossenen Stunden plus Prognose für den Rest. |
 | Prognose Rest heute | kWh | Erwartete Energie von jetzt bis Mitternacht. |
 | Prognose morgen | kWh | Erwartete Energie für morgen. |
 | Prognose aktuelle Stunde | kWh | Erwartete Energie in der laufenden Stunde. |
@@ -359,10 +369,11 @@ an deine Installation anpassen:
 3. **Modellwahl:** Ab 14 Tagen Historie treten beide Modelle gegeneinander an.
    Gewertet wird, welches die jeweils letzten 7 Tage besser getroffen hätte.
    Nur wenn die Regression gewinnt, wird sie verwendet. Vorher gilt die
-   Baseline. Das Strahlungsmodell läuft zunächst nur im Hintergrund mit. Es
-   wird aktiv, sobald seine echten Vortagesprognosen an mindestens 14 Tagen
-   ausgewertet sind und im Schnitt besser waren. Den aktuellen Vergleich
-   enthält die Diagnosedatei.
+   Baseline. Das Strahlungsmodell wird verwendet, wenn es die letzten bis zu
+   vier Wochen besser getroffen hätte. Sobald die echten Vortagesprognosen von
+   mindestens 14 Tagen ausgewertet sind, entscheidet stattdessen, welches
+   Modell dort im Schnitt besser war. Beide Vergleiche enthält die
+   Diagnosedatei.
 4. **Aktualisierung:** Die Prognose wird stündlich erneuert, das Training
    läuft einmal täglich im Hintergrund. Bei PV passt die Integration den Rest
    des Tages an die bisherigen Messwerte an: War der Vormittag trüber als

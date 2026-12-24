@@ -11,8 +11,13 @@ an AC output limit shared by PV and battery (PV beyond it can still charge the
 battery), and a discharge cycle that starts only above a certain state of
 charge and ends at the minimum.
 
-What can be learned is how much energy the battery really takes and delivers
-per percent of its state of charge, see ``learn_battery``.
+Three things are learned from measurements: how much energy the battery really
+takes and delivers per percent of its state of charge (``learn_battery``), how
+much charge it loses at rest (``learn_idle_loss``) and how much of the PV
+energy that could cover the consumption really does (``learn_direct_share``).
+The latter is less than hourly means suggest, because clouds and appliances
+change within the hour: a kettle draws from the grid or the battery, and the
+rest of the time the PV surplus charges the battery.
 """
 
 from __future__ import annotations
@@ -30,6 +35,13 @@ MIN_SOC_CHANGE = 10.0
 MAX_OPPOSITE_SHARE = 0.03
 MAX_LEARN_SOC = 97.0  # near full, batteries balance and the reading saturates
 MIN_WINDOWS = 10
+# Learning the loss at rest: hours in a row without charge and discharge.
+MIN_IDLE_RUN_HOURS = 5
+MIN_IDLE_HOURS = 100
+# Learning the direct use: hours with PV production and room in the battery.
+MIN_DIRECT_PV_WH = 20.0
+MAX_DIRECT_SOC = 95.0
+MIN_DIRECT_HOURS = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +59,9 @@ class BatterySettings:
     # None: the battery discharges whenever there is demand.
     release_soc: float | None = None
     released: bool = True  # whether the discharge is released right now
+    # Share of min(PV, consumption) of an hour that the house uses directly
+    direct_share: float = 1.0
+    idle_loss_w: float = 0.0  # lost while neither charging nor discharging
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +164,71 @@ def learn_battery(
     )
 
 
+def learn_idle_loss(
+    mean_soc: Mapping[datetime, float],
+    charged: Mapping[datetime, float],
+    discharged: Mapping[datetime, float],
+) -> float | None:
+    """Return the charge (% per hour) the battery loses at rest.
+
+    This is self-discharge plus what the battery electronics and the inverter
+    draw. Only longer rests count, because the reading has whole percents.
+    """
+    lost = 0.0
+    total = 0
+    run: list[datetime] = []
+
+    def finish() -> None:
+        nonlocal lost, total
+        if len(run) >= MIN_IDLE_RUN_HOURS:
+            lost += mean_soc[run[0]] - mean_soc[run[-1]]
+            total += len(run) - 1
+        run.clear()
+
+    for hour in sorted(mean_soc):
+        if run and hour - run[-1] != ONE_HOUR:
+            finish()
+        if charged.get(hour, 1.0) <= 0 and discharged.get(hour, 1.0) <= 0:
+            run.append(hour)
+        else:
+            finish()
+    finish()
+    return max(0.0, lost / total) if total >= MIN_IDLE_HOURS else None
+
+
+def learn_direct_share(
+    mean_soc: Mapping[datetime, float],
+    charged: Mapping[datetime, float],
+    discharged: Mapping[datetime, float],
+    *,
+    pv: Mapping[datetime, float],
+    consumption: Mapping[datetime, float],
+    exported: Mapping[datetime, float],
+) -> float | None:
+    """Return the share of min(PV, consumption) that is used directly.
+
+    Hours with a nearly full battery are left out (the PV may be throttled),
+    as are hours with discharge, whose energy cannot be told from PV energy.
+    """
+    used = possible = 0.0
+    hours = 0
+    for hour, soc in mean_soc.items():
+        if (
+            soc >= MAX_DIRECT_SOC
+            or hour not in consumption
+            or pv.get(hour, 0.0) < MIN_DIRECT_PV_WH
+            or discharged.get(hour, 1.0) > 0
+            or hour not in charged
+        ):
+            continue
+        used += pv[hour] - charged[hour] - exported.get(hour, 0.0)
+        possible += min(pv[hour], consumption[hour])
+        hours += 1
+    if hours < MIN_DIRECT_HOURS or possible <= 0:
+        return None
+    return min(1.0, max(0.0, used / possible))
+
+
 def simulate(
     now: datetime,
     soc: float,
@@ -192,7 +272,7 @@ def simulate(
                 released = True
             elif stored <= low:
                 released = False
-        direct = min(pv * share, consumption * share, ac_left)
+        direct = min(min(pv, consumption) * share * settings.direct_share, ac_left)
         ac_left -= direct
         surplus = pv * share - direct
         demand = consumption * share - direct
@@ -205,9 +285,8 @@ def simulate(
                     (high - stored) / (possible * eta)
                 )
             stored += charge * eta
-            # What neither the battery nor the AC output can take is lost.
-            grid_export = min(surplus - charge, ac_left)
-        elif released:
+        # With a direct share below one, both can happen within the hour.
+        if released and demand > 0:
             # AC energy the battery could deliver
             possible = min(demand, limit, ac_left)
             discharge = min(possible, max(0.0, stored - low) * eta)
@@ -216,6 +295,11 @@ def simulate(
                     (stored - low) * eta / possible
                 )
             stored -= discharge / eta
+            ac_left -= discharge
+        # What neither the battery nor the AC output can take is lost.
+        grid_export = min(surplus - charge, ac_left)
+        if charge <= 0 and discharge <= 0:
+            stored = max(0.0, stored - settings.idle_loss_w * share)
         result.append(
             BatteryHour(
                 start=start,

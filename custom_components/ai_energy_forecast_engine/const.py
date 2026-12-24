@@ -46,15 +46,18 @@ HISTORY_DAYS = 60
 WEATHER_HISTORY_DAYS = 10
 WEATHER_LOG_DAYS = HISTORY_DAYS
 DAY_AHEAD_KEEP_DAYS = 31
-# Evaluated days needed before the radiation model may replace the cloud model.
+# From this many evaluated days on, real forecasts decide between the radiation
+# and the cloud model; before that, the backtest on the history decides.
 CANDIDATE_MIN_DAYS = 14
 # Room above the highest production seen, once a configured limit is refuted.
 LEARNED_PEAK_MARGIN = 1.15
 # Learned battery values must be within this range of the configured capacity.
 LEARNED_CAPACITY_RANGE = (0.5, 1.5)
 MIN_LEARNED_EFFICIENCY = 0.5
+# More than this is not a loss at rest but a wrong sensor (% per hour).
+MAX_LEARNED_IDLE_LOSS = 1.0
 # Raise to retrain stored models after an update that changes the training.
-TRAINING_VERSION = 2
+TRAINING_VERSION = 3
 
 STORAGE_VERSION = 1
 # 1.2: accuracy entries gained "wape_percent"; models record their config.

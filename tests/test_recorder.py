@@ -199,11 +199,14 @@ async def test_battery_is_learned_from_statistics(hass: HomeAssistant) -> None:
         CONF_BATTERY_CAPACITY: 4,
     }
     end = START + timedelta(days=12)
-    assert await _coordinator(hass, data)._async_learn_battery(START, end) is None
+    assert await _coordinator(hass, data)._async_learn_battery(START, end, {}) is None
     data |= {
         CONF_BATTERY_CHARGE_ENTITY: "sensor.charge",
         CONF_BATTERY_DISCHARGE_ENTITY: "sensor.discharge",
     }
-    learned = await _coordinator(hass, data)._async_learn_battery(START, end)
+    learned = await _coordinator(hass, data)._async_learn_battery(START, end, {})
     assert learned["capacity_wh"] == pytest.approx(3688, rel=0.02)
     assert learned["efficiency"] == pytest.approx(0.85, abs=0.02)
+    # A rest of six hours a day is not long enough in total; no PV data at all.
+    assert learned["idle_loss_percent_per_hour"] == pytest.approx(0, abs=0.01)
+    assert learned["direct_share"] is None

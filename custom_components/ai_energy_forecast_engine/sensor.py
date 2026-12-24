@@ -49,9 +49,24 @@ def _kwh(value: float | None) -> float | None:
     return None if value is None else round(value / 1000, 3)
 
 
-def _day(data: ForecastData, target: str, now: datetime, offset: int) -> float | None:
-    start, end = local_day_bounds(dt_util.as_local(now).date() + timedelta(offset))
+def _tomorrow(data: ForecastData, target: str, now: datetime) -> float | None:
+    start, end = local_day_bounds(dt_util.as_local(now).date() + timedelta(1))
     return _kwh(data.energy_wh(target, start, end))
+
+
+def _today(data: ForecastData, target: str, now: datetime) -> float | None:
+    """Return the measured energy of finished hours plus the rest of the forecast."""
+    if (hourly := data.hourly.get(target)) is None:
+        return None
+    start, end = local_day_bounds(dt_util.as_local(now).date())
+    actual = data.actual.get(target, {})
+    return _kwh(
+        sum(
+            actual.get(hour, value)
+            for hour, value in hourly.items()
+            if start <= hour < end
+        )
+    )
 
 
 def _remaining_today(data: ForecastData, target: str, now: datetime) -> float | None:
@@ -131,7 +146,7 @@ _ENERGY = {
 SENSORS: tuple[ForecastSensorDescription, ...] = (
     ForecastSensorDescription(
         key="today",
-        value_fn=lambda d, t, n: _day(d, t, n, 0),
+        value_fn=_today,
         attributes_fn=lambda d, t, n: _hourly(d, t, n, 0),
         **_ENERGY,
     ),
@@ -140,7 +155,7 @@ SENSORS: tuple[ForecastSensorDescription, ...] = (
     ),
     ForecastSensorDescription(
         key="tomorrow",
-        value_fn=lambda d, t, n: _day(d, t, n, 1),
+        value_fn=_tomorrow,
         attributes_fn=lambda d, t, n: _hourly(d, t, n, 1),
         **_ENERGY,
     ),
