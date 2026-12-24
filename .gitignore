@@ -30,3 +30,4 @@ secrets.yaml
 .env
 .env.*
 !.env.example
+.mcp.json
