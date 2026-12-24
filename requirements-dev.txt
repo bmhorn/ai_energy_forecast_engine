@@ -4,3 +4,6 @@
 homeassistant==2026.10.4
 pytest-homeassistant-custom-component==0.13.375
 ruff>=0.11,<1
+# Indirekte Abhängigkeit, von den Test-Fixtures vorausgesetzt. Muss der Version
+# in homeassistant/components/bluetooth/manifest.json entsprechen.
+habluetooth==7.1.2
