@@ -10,6 +10,19 @@ GitHub, which HACS shows in Home Assistant.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Added
+
+- Add self-learning PV peak and battery values and a radiation model
+  - The PV power limit is now a start value. When measurements regularly exceed it, the learned peak is used instead; a refuted limit entity also raises a repair issue
+  - New battery options: AC output power shared by PV and battery, and a discharge release for controllers that lock the battery until a certain state of charge
+  - Battery capacity and efficiency are learned from the measured values
+  - The PV forecast for the rest of today is corrected with the energy measured so far
+  - A second PV model based on solar radiation runs in the background and takes over once it was better over at least 14 evaluated days
+  - New diagnostic sensors: deviation of yesterday's daily total and skill compared to the baseline
+  - Models are retrained once after the update. Hybrid inverters: enter the AC output limit in the battery section, not as PV power limit
+
 ## [0.6.0] - 2026-12-18
 
 ### Added
@@ -80,7 +93,8 @@ GitHub, which HACS shows in Home Assistant.
   - Storage version 1.2 with migration from 1.1.
   - Tests against the real recorder, coverage gate (90 %) in CI.
 
-[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.3.1...v0.4.0
