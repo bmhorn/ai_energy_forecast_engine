@@ -39,6 +39,8 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
 from .const import (
+    CONF_AC_LIMIT,
+    CONF_AC_LIMIT_ENTITY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CAPACITY_ENTITY,
     CONF_BATTERY_CHARGE_ENTITY,
@@ -47,6 +49,8 @@ from .const import (
     CONF_BATTERY_MAX_SOC_ENTITY,
     CONF_BATTERY_MIN_SOC_ENTITY,
     CONF_BATTERY_POWER,
+    CONF_BATTERY_RELEASE_ENTITY,
+    CONF_BATTERY_RELEASE_SOC,
     CONF_BATTERY_SOC_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_EXCLUDED_ENTITIES,
@@ -111,6 +115,10 @@ _BATTERY_KEYS = (
     CONF_BATTERY_MAX_SOC_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_EFFICIENCY,
+    CONF_AC_LIMIT,
+    CONF_AC_LIMIT_ENTITY,
+    CONF_BATTERY_RELEASE_ENTITY,
+    CONF_BATTERY_RELEASE_SOC,
 )
 _BATTERY = (
     (CONF_BATTERY_SOC_ENTITY, EntitySelector(EntitySelectorConfig(domain="sensor"))),
@@ -120,6 +128,15 @@ _BATTERY = (
     (CONF_BATTERY_MAX_SOC_ENTITY, _VALUE_ENTITY),
     (CONF_BATTERY_POWER, _number(0, 1_000_000, 1, UnitOfPower.WATT)),
     (CONF_BATTERY_EFFICIENCY, _number(50, 100, 1, PERCENTAGE)),
+    (CONF_AC_LIMIT, _number(0, 1_000_000, 1, UnitOfPower.WATT)),
+    (CONF_AC_LIMIT_ENTITY, _VALUE_ENTITY),
+    (
+        CONF_BATTERY_RELEASE_ENTITY,
+        EntitySelector(
+            EntitySelectorConfig(domain=["binary_sensor", "switch", "input_boolean"])
+        ),
+    ),
+    (CONF_BATTERY_RELEASE_SOC, _number(1, 100, 1, PERCENTAGE)),
 )
 _ADVANCED = (
     (
@@ -307,6 +324,15 @@ def _validate_battery(
     for key in (CONF_BATTERY_MIN_SOC_ENTITY, CONF_BATTERY_MAX_SOC_ENTITY):
         if (entity_id := data.get(key)) and _check_unit(hass, entity_id, (PERCENTAGE,)):
             return "battery_limit_invalid"
+    if (entity_id := data.get(CONF_AC_LIMIT_ENTITY)) and _check_power_entity(
+        hass, entity_id
+    ):
+        return "ac_limit_invalid"
+    release = data.get(CONF_BATTERY_RELEASE_ENTITY)
+    if bool(release) != bool(data.get(CONF_BATTERY_RELEASE_SOC)):
+        return "battery_release_incomplete"
+    if release and hass.states.get(release) is None:
+        return "battery_release_invalid"
     return None
 
 

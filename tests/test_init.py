@@ -65,7 +65,7 @@ async def test_setup_creates_sensors(
     assert config_entry.state is ConfigEntryState.LOADED
 
     entities = er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
-    assert len(entities) == 14
+    assert len(entities) == 18
 
     today = _state(hass, config_entry, "pv_today")
     assert float(today.state) > 10
@@ -82,7 +82,9 @@ async def test_setup_creates_sensors(
 
     for entity in entities:
         state = hass.states.get(entity.entity_id)
-        if "error_yesterday" in entity.unique_id:
+        if entity.unique_id.endswith(
+            ("error_yesterday", "error_yesterday_percent", "deviation_yesterday")
+        ) or entity.unique_id.endswith("_skill"):
             # No day-ahead forecast was stored yet.
             assert state.state == "unknown"
         else:
@@ -131,6 +133,12 @@ async def test_accuracy_after_a_day(
     assert state.attributes["history"] == [coordinator.data.accuracy["pv"]]
     state = _state(hass, config_entry, "pv_error_yesterday_percent")
     assert float(state.state) == coordinator.data.accuracy["pv"]["wape_percent"]
+    state = _state(hass, config_entry, "pv_deviation_yesterday")
+    assert float(state.state) == coordinator.data.accuracy["pv"]["deviation_percent"]
+    # Regression and baseline were recorded for the same day.
+    state = _state(hass, config_entry, "pv_skill")
+    assert state.attributes["days"] == 1
+    assert float(state.state) > 0
 
 
 async def test_accuracy_history_from_stored_forecasts(

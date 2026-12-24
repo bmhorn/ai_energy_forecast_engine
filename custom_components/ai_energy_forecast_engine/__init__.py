@@ -26,6 +26,7 @@ from .coordinator import (
     ForecastCoordinator,
     forecast_store,
     issue_id,
+    pv_limit_issue_id,
 )
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
@@ -91,3 +92,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: ForecastConfigEntry) ->
     await forecast_store(hass, entry.entry_id).async_remove()
     for target in (TARGET_PV, TARGET_CONSUMPTION):
         ir.async_delete_issue(hass, DOMAIN, issue_id(entry.entry_id, target))
+    ir.async_delete_issue(hass, DOMAIN, pv_limit_issue_id(entry.entry_id))

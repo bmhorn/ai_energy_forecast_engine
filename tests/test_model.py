@@ -12,6 +12,9 @@ from custom_components.ai_energy_forecast_engine.model import (
     HourInput,
     Location,
     clear_sky_index,
+    intraday_factor,
+    learned_peak,
+    limit_exceeded,
     mean_absolute_error,
     predict,
     solar_elevation,
@@ -155,3 +158,69 @@ def test_day_off_uses_weekend_profile() -> None:
 def test_weighted_absolute_percentage_error() -> None:
     assert weighted_absolute_percentage_error([110, 90], [100, 100]) == 10
     assert weighted_absolute_percentage_error([1], [0]) is None
+
+
+def test_limit_below_the_production_is_ignored() -> None:
+    """An AC output limit does not cap PV that charges a battery directly."""
+    hours, pv, _ = _data(30)
+    limits = [2000.0] * len(hours)
+    result = train("pv", hours, pv, BERLIN, limits)
+    assert result.metrics["limit_exceeded"] is True
+    assert "capped_hours" not in result.metrics
+    assert result.metrics["learned_peak_w"] > 3000
+    assert result.model == train("pv", hours, pv, BERLIN).model
+
+
+def test_limit_exceeded_tolerates_single_hours() -> None:
+    limits = [1000.0] * 20
+    assert not limit_exceeded([1000.0] * 18 + [1500.0] * 2, limits)
+    assert not limit_exceeded([1000.0] * 17 + [1500.0] * 3, limits)  # 15 %
+    assert limit_exceeded([1000.0] * 9 + [1500.0] * 3 + [0.0] * 8, limits)
+    assert not limit_exceeded([5000.0] * 20, [None] * 20)
+
+
+def test_learned_peak_ignores_glitches() -> None:
+    assert learned_peak([99999, 88888, 1500, 1400]) == 1500
+    assert learned_peak([1, 2]) is None
+    assert learned_peak([0, 0, 0]) is None
+
+
+def test_intraday_factor() -> None:
+    assert intraday_factor([], [], 1000) == 1
+    assert intraday_factor([800], [1800], 1000) == pytest.approx(2)
+    assert 0 < intraday_factor([1000], [0], 1000) < 0.2
+
+
+def _radiation_data(days: int) -> tuple[list[HourInput], list[float]]:
+    rng = random.Random(3)
+    hours, pv = [], []
+    for i in range(days * 24):
+        start = START + timedelta(hours=i)
+        sky = clear_sky_index(BERLIN, start)
+        direct, diffuse = 800 * rng.random() * (sky > 0), 300 * sky
+        # The reported cloud cover says nothing about the radiation.
+        hours.append(HourInput(start, 1.0, 10, direct=direct, diffuse=diffuse))
+        pv.append(2 * direct + 3 * diffuse)
+    return hours, pv
+
+
+def test_radiation_model_is_trained_as_candidate() -> None:
+    hours, pv = _radiation_data(30)
+    result = train("pv", hours, pv, BERLIN)
+    # Never selected here: the coordinator compares real forecasts first.
+    assert result.model["kind"] in ("profile", "ridge")
+    assert set(result.candidates) == {"profile", "radiation"}
+    model = json.loads(json.dumps(result.candidates["radiation"]))
+    predicted = predict(model, hours, BERLIN)
+    assert mean_absolute_error(predicted, pv) < 30
+    assert mean_absolute_error(predicted, pv) < 0.2 * mean_absolute_error(
+        predict(result.model, hours, BERLIN), pv
+    )
+
+
+def test_radiation_model_needs_radiation() -> None:
+    hours, pv, consumption = _data(30)
+    assert set(train("pv", hours, pv, BERLIN).candidates) == {"profile"}
+    assert set(train("consumption", hours, consumption, BERLIN).candidates) == {
+        "profile"
+    }

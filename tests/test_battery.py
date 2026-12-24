@@ -15,15 +15,20 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.ai_energy_forecast_engine.battery import (
     BatterySettings,
+    learn_battery,
     simulate,
 )
 from custom_components.ai_energy_forecast_engine.const import (
+    CONF_AC_LIMIT,
+    CONF_AC_LIMIT_ENTITY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CAPACITY_ENTITY,
     CONF_BATTERY_EFFICIENCY,
     CONF_BATTERY_MAX_SOC_ENTITY,
     CONF_BATTERY_MIN_SOC_ENTITY,
     CONF_BATTERY_POWER,
+    CONF_BATTERY_RELEASE_ENTITY,
+    CONF_BATTERY_RELEASE_SOC,
     CONF_BATTERY_SOC_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_PV_ENTITY,
@@ -120,6 +125,93 @@ def test_full_and_empty_now() -> None:
     assert empty.empty_at == START
 
 
+def test_ac_limit_is_shared_by_pv_and_battery() -> None:
+    settings = BatterySettings(capacity_wh=10000, efficiency=1.0, ac_limit_w=1200)
+    forecast = simulate(
+        START,
+        50,
+        hours=HOURS,
+        pv_wh=[2000, 500, 5000],
+        consumption_wh=[1500, 2000, 200],
+        settings=settings,
+    )
+    first, second, third = forecast.hours
+    # PV beyond the AC limit charges the battery while the house still imports.
+    assert (first.charge_wh, first.grid_import_wh) == (800, 300)
+    # PV already uses 500 W of the output, 700 W are left for the battery.
+    assert (second.discharge_wh, second.grid_import_wh) == (700, 800)
+    assert third.charge_wh == 4800
+
+    full = simulate(
+        START,
+        100,
+        hours=HOURS[:1],
+        pv_wh=[2000],
+        consumption_wh=[200],
+        settings=settings,
+    )
+    # Only the free output can be exported, the rest is curtailed.
+    assert full.hours[0].grid_export_wh == 1000
+
+
+def test_discharge_waits_for_the_release() -> None:
+    def run(soc: float, released: bool, pv: list[float]):
+        return simulate(
+            START,
+            soc,
+            hours=HOURS,
+            pv_wh=pv,
+            consumption_wh=[1000] * 3,
+            settings=BatterySettings(
+                capacity_wh=10000,
+                min_soc=10,
+                efficiency=1.0,
+                release_soc=41,
+                released=released,
+            ),
+        )
+
+    # Locked below the threshold: everything comes from the grid.
+    locked = run(26, False, [0, 0, 0])
+    assert [h.soc for h in locked.hours] == [26, 26, 26]
+    assert sum(h.grid_import_wh for h in locked.hours) == 3000
+    assert locked.empty_at is None
+    # Charged beyond the threshold, the battery is released.
+    charged = run(26, False, [3000, 0, 0])
+    assert [round(h.soc) for h in charged.hours] == [46, 36, 26]
+    # A running cycle goes on below the threshold and ends at the minimum, ...
+    running = run(26, True, [0, 0, 2000])
+    assert [round(h.soc) for h in running.hours] == [16, 10, 20]
+    assert running.empty_at is not None
+    # ... after which the battery is locked again.
+    ended = run(16, True, [0, 1500, 0])
+    assert [round(h.soc) for h in ended.hours] == [10, 15, 15]
+
+
+def _battery_history(cycles: int, capacity: float, loss: float):
+    """Return hourly mean state of charge, charged and discharged energy."""
+    mean_soc, charged, discharged = {}, {}, {}
+    soc = 20.0
+    for i in range(cycles * 24):
+        hour = START + timedelta(hours=i)
+        change = 10.0 if i % 24 < 6 else (-10.0 if 12 <= i % 24 < 18 else 0.0)
+        mean_soc[hour] = soc + change / 2
+        soc += change
+        charged[hour] = max(0.0, change) / 100 * capacity / loss
+        discharged[hour] = max(0.0, -change) / 100 * capacity * loss
+    return mean_soc, charged, discharged
+
+
+def test_learn_battery() -> None:
+    learned = learn_battery(*_battery_history(12, 3600, 0.92))
+    assert learned is not None
+    assert learned.capacity_wh == pytest.approx(3600, rel=0.02)
+    assert learned.efficiency == pytest.approx(0.92**2, rel=0.02)
+    # Too few cycles, or meters without data.
+    assert learn_battery(*_battery_history(2, 3600, 0.92)) is None
+    assert learn_battery(_battery_history(12, 3600, 0.92)[0], {}, {}) is None
+
+
 # ---------------------------------------------------------------------- #
 # Configuration
 # ---------------------------------------------------------------------- #
@@ -133,8 +225,11 @@ def battery_states(hass: HomeAssistant) -> None:
     hass.states.async_set(MIN_SOC, "10", {"unit_of_measurement": "%"})
     hass.states.async_set(MAX_SOC, "90", {"unit_of_measurement": "%"})
     hass.states.async_set("sensor.power", "5", {"unit_of_measurement": "W"})
+    hass.states.async_set("binary_sensor.discharge_cycle", "off")
 
 
+RELEASE = "binary_sensor.discharge_cycle"
+BASE = {CONF_BATTERY_SOC_ENTITY: SOC, CONF_BATTERY_CAPACITY: 10}
 BOTH = {CONF_PV_ENTITY: PV_ENTITY, CONF_CONSUMPTION_ENTITY: CONSUMPTION_ENTITY}
 
 
@@ -176,6 +271,32 @@ BOTH = {CONF_PV_ENTITY: PV_ENTITY, CONF_CONSUMPTION_ENTITY: CONSUMPTION_ENTITY}
                 CONF_BATTERY_MAX_SOC_ENTITY: "sensor.power",
             },
             "battery_limit_invalid",
+        ),
+        (
+            BOTH,
+            {
+                **BASE,
+                CONF_AC_LIMIT_ENTITY: "sensor.power",
+                CONF_BATTERY_RELEASE_ENTITY: RELEASE,
+                CONF_BATTERY_RELEASE_SOC: 41,
+            },
+            None,
+        ),
+        (BOTH, {**BASE, CONF_AC_LIMIT_ENTITY: SOC}, "ac_limit_invalid"),
+        (BOTH, {**BASE, CONF_BATTERY_RELEASE_SOC: 41}, "battery_release_incomplete"),
+        (
+            BOTH,
+            {**BASE, CONF_BATTERY_RELEASE_ENTITY: RELEASE},
+            "battery_release_incomplete",
+        ),
+        (
+            BOTH,
+            {
+                **BASE,
+                CONF_BATTERY_RELEASE_ENTITY: "binary_sensor.missing",
+                CONF_BATTERY_RELEASE_SOC: 41,
+            },
+            "battery_release_invalid",
         ),
     ],
 )
@@ -238,6 +359,44 @@ async def test_battery_settings_from_entities(hass: HomeAssistant) -> None:
         entry, data={CONF_PV_ENTITY: PV_ENTITY, CONF_BATTERY_SOC_ENTITY: SOC}
     )
     assert coordinator.battery_soc_entity is None
+
+
+@pytest.mark.usefixtures("battery_states")
+async def test_battery_settings_release_limit_and_learning(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            **BOTH,
+            **BASE,
+            CONF_AC_LIMIT: 1200,
+            CONF_AC_LIMIT_ENTITY: "number.ac_limit",
+            CONF_BATTERY_RELEASE_ENTITY: RELEASE,
+            CONF_BATTERY_RELEASE_SOC: 41,
+        },
+    )
+    entry.add_to_hass(hass)
+    coordinator = ForecastCoordinator(hass, entry)
+    settings = coordinator.battery_settings()
+    # The limit entity does not exist: the fixed value applies.
+    assert settings.ac_limit_w == 1200
+    assert (settings.release_soc, settings.released) == (41, False)
+    hass.states.async_set("number.ac_limit", "0.8", {"unit_of_measurement": "kW"})
+    hass.states.async_set(RELEASE, "on")
+    settings = coordinator.battery_settings()
+    assert settings.ac_limit_w == 800
+    assert settings.released is True
+    # An unavailable controller means the usual discharge on demand.
+    hass.states.async_set(RELEASE, STATE_UNAVAILABLE)
+    settings = coordinator.battery_settings()
+    assert (settings.release_soc, settings.released) == (None, True)
+
+    assert (settings.capacity_wh, settings.efficiency) == (10000, 0.9)
+    coordinator.stored["battery"] = {"capacity_wh": 8000, "efficiency": 0.85}
+    settings = coordinator.battery_settings()
+    assert (settings.capacity_wh, settings.efficiency) == (8000, 0.85)
+    # Implausible results are ignored.
+    coordinator.stored["battery"] = {"capacity_wh": 800, "efficiency": 0.85}
+    assert coordinator.battery_settings().capacity_wh == 10000
 
 
 @pytest.mark.parametrize(

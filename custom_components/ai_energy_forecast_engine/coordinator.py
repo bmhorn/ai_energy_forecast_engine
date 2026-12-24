@@ -20,6 +20,8 @@ from homeassistant.components.weather import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfEnergy,
@@ -39,8 +41,11 @@ from homeassistant.util.unit_conversion import (
     TemperatureConverter,
 )
 
-from .battery import BatteryForecast, BatterySettings, simulate
+from .battery import BatteryForecast, BatterySettings, learn_battery, simulate
 from .const import (
+    CANDIDATE_MIN_DAYS,
+    CONF_AC_LIMIT,
+    CONF_AC_LIMIT_ENTITY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CAPACITY_ENTITY,
     CONF_BATTERY_CHARGE_ENTITY,
@@ -49,6 +54,8 @@ from .const import (
     CONF_BATTERY_MAX_SOC_ENTITY,
     CONF_BATTERY_MIN_SOC_ENTITY,
     CONF_BATTERY_POWER,
+    CONF_BATTERY_RELEASE_ENTITY,
+    CONF_BATTERY_RELEASE_SOC,
     CONF_BATTERY_SOC_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_EXCLUDED_ENTITIES,
@@ -65,12 +72,17 @@ from .const import (
     DOMAIN,
     HISTORY_DAYS,
     ISSUE_NO_HISTORY,
+    ISSUE_PV_LIMIT_EXCEEDED,
+    LEARNED_CAPACITY_RANGE,
+    LEARNED_PEAK_MARGIN,
     LOGGER,
+    MIN_LEARNED_EFFICIENCY,
     RETRAIN_INTERVAL,
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
     TARGET_CONSUMPTION,
     TARGET_PV,
+    TRAINING_VERSION,
     UPDATE_INTERVAL,
     WEATHER_HISTORY_DAYS,
     WEATHER_LOG_DAYS,
@@ -78,17 +90,24 @@ from .const import (
 from .model import (
     HourInput,
     Location,
+    clear_sky_index,
+    has_radiation,
+    intraday_factor,
     mean_absolute_error,
     predict,
     train,
     weighted_absolute_percentage_error,
 )
-from .open_meteo import OpenMeteoError, async_get_hourly
+from .open_meteo import OpenMeteoError, Weather, async_get_hourly
 
 type ForecastConfigEntry = ConfigEntry[ForecastCoordinator]
-# (cloud fraction 0..1, temperature in °C). All temperatures are normalized to
-# Celsius on input, so models and stored data do not depend on the unit system.
-type Weather = tuple[float | None, float | None]
+# All temperatures are normalized to Celsius on input, so models and stored data
+# do not depend on the unit system.
+NO_WEATHER = Weather()
+# Forecasts recorded for comparison, stored next to the delivered one.
+VARIANT_PROFILE = "profile"
+VARIANT_STANDARD = "standard"
+VARIANT_RADIATION = "radiation"
 
 ONE_HOUR = timedelta(hours=1)
 
@@ -110,6 +129,10 @@ class ForecastData:
     accuracy_history: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # Measured state of charge (%) at the end of today's finished hours.
     battery_actual: dict[datetime, float] = field(default_factory=dict)
+    # How much better than the baseline the recorded forecasts were.
+    skill: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    # Correction of today's remaining PV forecast by today's measurements.
+    intraday_factor: float | None = None
     hourly: dict[str, dict[datetime, float]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -155,6 +178,36 @@ def local_day_bounds(day: date) -> tuple[datetime, datetime]:
     return (
         dt_util.start_of_local_day(day),
         dt_util.start_of_local_day(day + timedelta(days=1)),
+    )
+
+
+def variant_key(target: str, variant: str) -> str:
+    """Return the storage key of a forecast recorded for comparison."""
+    return f"{target}:{variant}"
+
+
+def hour_input(hour: datetime, weather: Weather, day_off: bool | None) -> HourInput:
+    """Combine the conditions of one hour for the models."""
+    return HourInput(
+        hour,
+        weather.cloud,
+        weather.temperature,
+        day_off=day_off,
+        direct=weather.direct,
+        diffuse=weather.diffuse,
+    )
+
+
+def compare_errors(
+    history: list[dict[str, Any]], reference: list[dict[str, Any]]
+) -> tuple[int, float, float]:
+    """Return the common days and the summed errors of two forecasts on them."""
+    errors = {day["date"]: day["mae_wh"] for day in reference}
+    common = [day for day in history if day["date"] in errors]
+    return (
+        len(common),
+        sum(day["mae_wh"] for day in common),
+        sum(errors[day["date"]] for day in common),
     )
 
 
@@ -248,6 +301,11 @@ def forecast_store(hass: HomeAssistant, entry_id: str) -> ForecastStore:
 def issue_id(entry_id: str, target: str) -> str:
     """Return the repair issue id for a target without history."""
     return f"{ISSUE_NO_HISTORY}_{entry_id}_{target}"
+
+
+def pv_limit_issue_id(entry_id: str) -> str:
+    """Return the repair issue id for a PV limit refuted by measurements."""
+    return f"{ISSUE_PV_LIMIT_EXCEEDED}_{entry_id}"
 
 
 class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
@@ -351,7 +409,11 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
 
         The future limit is unknown, so the entity's current value is used;
         the fixed value is the fallback while the entity has no valid state.
+        Once measurements have refuted the limit, the learned peak replaces it.
         """
+        metrics = self.stored.get("metrics", {}).get(TARGET_PV) or {}
+        if metrics.get("limit_exceeded") and (peak := metrics.get("learned_peak_w")):
+            return max(self.pv_limit_wh or 0.0, peak * LEARNED_PEAK_MARGIN)
         if entity_id := self.pv_limit_entity:
             limit = power_in_watts(self.hass.states.get(entity_id))
             if limit is not None:
@@ -398,14 +460,47 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         if min_soc >= max_soc:
             min_soc, max_soc = 0.0, 100.0
         power = config.get(CONF_BATTERY_POWER)
-        efficiency = config.get(CONF_BATTERY_EFFICIENCY, DEFAULT_BATTERY_EFFICIENCY)
+        efficiency = (
+            float(config.get(CONF_BATTERY_EFFICIENCY, DEFAULT_BATTERY_EFFICIENCY)) / 100
+        )
+        # The configured values are the starting point until enough has been
+        # measured; implausible results (e.g. wrong sensors) are ignored.
+        if learned := self.stored.get("battery"):
+            low, high = LEARNED_CAPACITY_RANGE
+            if (
+                low * capacity <= learned["capacity_wh"] <= high * capacity
+                and learned["efficiency"] >= MIN_LEARNED_EFFICIENCY
+            ):
+                capacity = learned["capacity_wh"]
+                efficiency = learned["efficiency"]
+        release_soc = None
+        released = True
+        if entity_id := config.get(CONF_BATTERY_RELEASE_ENTITY):
+            state = self.hass.states.get(entity_id)
+            # Without a valid state, assume the usual discharge on demand.
+            if state is not None and state.state in (STATE_ON, STATE_OFF):
+                release_soc = float(config[CONF_BATTERY_RELEASE_SOC])
+                released = state.state == STATE_ON
         return BatterySettings(
             capacity_wh=capacity,
             min_soc=min_soc,
             max_soc=max_soc,
             max_power_w=float(power) if power else None,
-            efficiency=float(efficiency) / 100,
+            efficiency=efficiency,
+            ac_limit_w=self._ac_limit_w(),
+            release_soc=release_soc,
+            released=released,
         )
+
+    def _ac_limit_w(self) -> float | None:
+        """Return the AC output limit of the inverter, or None."""
+        config = self.config
+        limit = None
+        if entity_id := config.get(CONF_AC_LIMIT_ENTITY):
+            limit = power_in_watts(self.hass.states.get(entity_id))
+        if limit is None and config.get(CONF_AC_LIMIT):
+            limit = float(config[CONF_AC_LIMIT])
+        return limit
 
     def battery_forecast(self, now: datetime) -> BatteryForecast | None:
         """Simulate the battery from its current state of charge.
@@ -436,6 +531,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     def training_config(self) -> dict[str, Any]:
         """Return everything a trained model depends on."""
         return {
+            "version": TRAINING_VERSION,
             "targets": self.targets,
             "weather": self.weather_entity,
             "open_meteo": self.use_open_meteo,
@@ -444,7 +540,19 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             "excluded": self.excluded_entities,
             "grid_balance": self.grid_balance,
             "workday": self.workday_entity,
+            "battery": self.battery_meters,
         }
+
+    @property
+    def battery_meters(self) -> list[str] | None:
+        """Return the entities the battery is learned from, or None."""
+        config = self.config
+        meters = [
+            self.battery_soc_entity,
+            config.get(CONF_BATTERY_CHARGE_ENTITY),
+            config.get(CONF_BATTERY_DISCHARGE_ENTITY),
+        ]
+        return [meter for meter in meters if meter] if all(meters) else None
 
     def weather_temperature_unit(self) -> str:
         """Return the unit the weather entity reports temperatures in.
@@ -472,7 +580,14 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     async def _async_setup(self) -> None:
         """Load persisted models and logs."""
         self.stored = await self.store.async_load() or {}
-        for key in ("models", "metrics", "weather", "day_ahead", "accuracy"):
+        for key in (
+            "models",
+            "candidates",
+            "metrics",
+            "weather",
+            "day_ahead",
+            "accuracy",
+        ):
             self.stored.setdefault(key, {})
 
     async def async_retrain(self) -> None:
@@ -496,23 +611,19 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         logged = self.stored["weather"]
         days_off = await self._async_days_off(horizon)
         inputs = [
-            HourInput(
+            hour_input(
                 hour,
-                *forecast_weather.get(hour, logged.get(hour.isoformat(), (None, None))),
-                day_off=days_off.get(dt_util.as_local(hour).date()),
+                forecast_weather.get(hour)
+                or Weather(*logged.get(hour.isoformat(), NO_WEATHER)),
+                days_off.get(dt_util.as_local(hour).date()),
             )
             for hour in horizon
         ]
 
-        forecasts: dict[str, list[float]] = {}
-        for target in self.targets:
-            if model := self.stored["models"].get(target):
-                limit = self.current_pv_limit_wh() if target == TARGET_PV else None
-                forecasts[target] = await self.hass.async_add_executor_job(
-                    predict, model, inputs, self.location, [limit] * len(inputs)
-                )
-
-        self._remember_day_ahead(today + timedelta(days=1), horizon, forecasts)
+        forecasts, variants, kinds = await self._async_predict(inputs)
+        self._remember_day_ahead(
+            today + timedelta(days=1), horizon, {**forecasts, **variants}
+        )
         # Measured energy of today's finished hours, computed like the
         # training data (grid balance, large consumers subtracted).
         actual = {
@@ -521,6 +632,9 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             )
             for target, entity_id in self.targets.items()
         }
+        factor = self._correct_today(
+            now, horizon, forecasts, actual.get(TARGET_PV, {}), today
+        )
         battery_actual = (
             await self._async_soc_history(entity_id, start, floor_hour(now))
             if (entity_id := self.battery_soc_entity)
@@ -530,6 +644,17 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             target: await self._async_accuracy(target, entity_id, today)
             for target, entity_id in self.targets.items()
         }
+        skill = {}
+        for target in self.targets:
+            days, error, reference = compare_errors(
+                accuracy_history[target],
+                self._evaluated(variant_key(target, VARIANT_PROFILE)),
+            )
+            skill[target] = (
+                {"percent": round((1 - error / reference) * 100, 1), "days": days}
+                if reference > 0
+                else None
+            )
         yesterday = (today - timedelta(days=1)).isoformat()
         accuracy = {
             target: next((r for r in history if r["date"] == yesterday), None)
@@ -541,19 +666,95 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         return ForecastData(
             hours=horizon,
             forecasts=forecasts,
-            models={
-                target: (self.stored["models"].get(target) or {}).get("kind")
-                for target in self.targets
-            },
+            models={target: kinds.get(target) for target in self.targets},
             metrics={t: self.stored["metrics"].get(t, {}) for t in self.targets},
             accuracy=accuracy,
             accuracy_history=accuracy_history,
             battery_actual=battery_actual,
             actual=actual,
+            skill=skill,
+            intraday_factor=factor,
             trained_at=dt_util.parse_datetime(trained_at) if trained_at else None,
             weather_available=bool(forecast_weather),
             weather_source=self._weather_source if forecast_weather else None,
         )
+
+    async def _async_predict(
+        self, inputs: list[HourInput]
+    ) -> tuple[dict[str, list[float]], dict[str, list[float]], dict[str, str]]:
+        """Return the forecasts, their variants for comparison and model kinds."""
+        forecasts: dict[str, list[float]] = {}
+        variants: dict[str, list[float]] = {}
+        kinds: dict[str, str] = {}
+        location = self.location
+        for target in self.targets:
+            if not (model := self.stored["models"].get(target)):
+                continue
+            limit = self.current_pv_limit_wh() if target == TARGET_PV else None
+            candidates = dict(self.stored["candidates"].get(target) or {})
+            if any(
+                not has_radiation(hour) and clear_sky_index(location, hour.start) > 0
+                for hour in inputs
+            ):
+                # The fallback weather has no radiation.
+                candidates.pop(VARIANT_RADIATION, None)
+            for variant, candidate in (
+                (VARIANT_STANDARD, model),
+                *candidates.items(),
+            ):
+                variants[
+                    variant_key(target, variant)
+                ] = await self.hass.async_add_executor_job(
+                    predict, candidate, inputs, location, [limit] * len(inputs)
+                )
+            use_radiation = (
+                VARIANT_RADIATION in candidates and self.radiation_is_better()
+            )
+            selected = VARIANT_RADIATION if use_radiation else VARIANT_STANDARD
+            forecasts[target] = list(variants[variant_key(target, selected)])
+            kinds[target] = VARIANT_RADIATION if use_radiation else model["kind"]
+        return forecasts, variants, kinds
+
+    def radiation_comparison(self) -> tuple[int, float, float]:
+        """Compare radiation and cloud model: days, and the error of each."""
+        return compare_errors(
+            self._evaluated(variant_key(TARGET_PV, VARIANT_RADIATION)),
+            self._evaluated(variant_key(TARGET_PV, VARIANT_STANDARD)),
+        )
+
+    def radiation_is_better(self) -> bool:
+        """Return whether the radiation model had the better real forecasts."""
+        days, radiation, standard = self.radiation_comparison()
+        return days >= CANDIDATE_MIN_DAYS and radiation < standard
+
+    def _correct_today(
+        self,
+        now: datetime,
+        horizon: list[datetime],
+        forecasts: dict[str, list[float]],
+        actual: dict[datetime, float],
+        today: date,
+    ) -> float | None:
+        """Scale the rest of today's PV forecast by what was measured so far.
+
+        Clouds that are thicker or thinner than forecast tend to stay so for
+        the day. For consumption, the same correction makes it worse.
+        """
+        peak = (self.stored["metrics"].get(TARGET_PV) or {}).get("learned_peak_w")
+        if not peak or not actual or not (values := forecasts.get(TARGET_PV)):
+            return None
+        finished = [i for i, hour in enumerate(horizon) if hour in actual]
+        factor = intraday_factor(
+            [values[i] for i in finished], [actual[horizon[i]] for i in finished], peak
+        )
+        current = floor_hour(now)
+        _, end = local_day_bounds(today)
+        limit = self.current_pv_limit_wh()
+        for index, hour in enumerate(horizon):
+            if current <= hour < end:
+                value = values[index] * factor
+                values[index] = value if limit is None else min(value, limit)
+        return round(factor, 2)
 
     def _needs_training(self, now: datetime) -> bool:
         if self._force_retrain:
@@ -572,15 +773,16 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         weather = await self._async_weather_history(start, end)
         days_off = await self._async_days_off(hours_between(start, end))
         models: dict[str, Any] = {}
+        candidates: dict[str, Any] = {}
         metrics: dict[str, Any] = {}
         for target, entity_id in self.targets.items():
             energy = await self._async_target_history(target, entity_id, start, end)
             hours = sorted(energy)
             inputs = [
-                HourInput(
+                hour_input(
                     h,
-                    *weather.get(h, (None, None)),
-                    day_off=days_off.get(dt_util.as_local(h).date()),
+                    weather.get(h, NO_WEATHER),
+                    days_off.get(dt_util.as_local(h).date()),
                 )
                 for h in hours
             ]
@@ -593,18 +795,80 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                 await self._async_pv_limits(hours) if target == TARGET_PV else None,
             )
             models[target] = result.model
+            candidates[target] = result.candidates
             metrics[target] = result.metrics
             self._update_history_issue(target, entity_id, has_history=bool(hours))
             LOGGER.debug("Trained %s model for %s: %s", target, entity_id, metrics)
         self.stored["models"] = models
+        self.stored["candidates"] = candidates
         self.stored["metrics"] = metrics
         self.stored["trained_at"] = now.isoformat()
         self.stored["trained_config"] = self.training_config
+        self.stored["battery"] = await self._async_learn_battery(start, end)
+        self._update_limit_issue()
         for target in (TARGET_PV, TARGET_CONSUMPTION):
             if target not in self.targets:
                 ir.async_delete_issue(
                     self.hass, DOMAIN, issue_id(self.config_entry.entry_id, target)
                 )
+
+    async def _async_learn_battery(
+        self, start: datetime, end: datetime
+    ) -> dict[str, Any] | None:
+        """Learn the battery's real capacity and efficiency, None without data."""
+        if not (meters := self.battery_meters):
+            return None
+        soc_entity, charge, discharge = meters
+        stats = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            start,
+            end,
+            {soc_entity},
+            "hour",
+            None,
+            {"mean"},
+        )
+        mean_soc = {
+            dt_util.utc_from_timestamp(row["start"]): row["mean"]
+            for row in stats.get(soc_entity, [])
+            if row.get("mean") is not None
+        }
+        energy = await self._async_energy_histories([charge, discharge], start, end)
+        learned = await self.hass.async_add_executor_job(
+            learn_battery, mean_soc, energy[charge], energy[discharge]
+        )
+        if learned is None:
+            return None
+        return {
+            "capacity_wh": round(learned.capacity_wh),
+            "efficiency": round(learned.efficiency, 3),
+            "windows": learned.windows,
+        }
+
+    def _update_limit_issue(self) -> None:
+        """Show a repair issue if the limit entity does not limit the PV system.
+
+        A fixed value is only a starting point and is replaced silently.
+        """
+        issue = pv_limit_issue_id(self.config_entry.entry_id)
+        metrics = self.stored["metrics"].get(TARGET_PV) or {}
+        if not self.pv_limit_entity or not metrics.get("limit_exceeded"):
+            ir.async_delete_issue(self.hass, DOMAIN, issue)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_PV_LIMIT_EXCEEDED,
+            translation_placeholders={
+                "entity_id": self.pv_limit_entity,
+                "peak": str(metrics.get("learned_peak_w")),
+                "title": self.config_entry.title,
+            },
+        )
 
     def _update_history_issue(
         self, target: str, entity_id: str, *, has_history: bool
@@ -871,7 +1135,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             when = dt_util.parse_datetime(str(item.get(ATTR_FORECAST_TIME)))
             if when is None:
                 continue
-            result[floor_hour(dt_util.as_utc(when))] = (
+            result[floor_hour(dt_util.as_utc(when))] = Weather(
                 _cloud_fraction(item.get(ATTR_FORECAST_CLOUD_COVERAGE)),
                 to_celsius(item.get(ATTR_FORECAST_TEMP), unit),
             )
@@ -888,18 +1152,21 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         if not self.weather_entity and not self.use_open_meteo:
             return
         hour = floor_hour(now)
-        weather: Weather = (None, None)
+        weather = NO_WEATHER
         # Log the source the model is trained with: Open-Meteo if it answered.
         if (entity_id := self.weather_entity) and self._weather_source != "open_meteo":
             weather = _weather_from_state(
                 self.hass.states.get(entity_id),
                 self.hass.config.units.temperature_unit,
             )
-        if weather == (None, None):
-            weather = forecast.get(hour, (None, None))
+        if weather == NO_WEATHER:
+            weather = forecast.get(hour, NO_WEATHER)
         log: dict[str, Any] = self.stored["weather"]
-        if weather != (None, None):
-            log[hour.isoformat()] = list(weather)
+        if weather != NO_WEATHER:
+            # Only Open-Meteo provides the radiation.
+            log[hour.isoformat()] = list(
+                weather if weather.direct is not None else weather[:2]
+            )
         cutoff = (hour - timedelta(days=WEATHER_LOG_DAYS)).isoformat()
         for key in [key for key in log if key < cutoff]:
             del log[key]
@@ -917,7 +1184,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         )
         for key, value in self.stored["weather"].items():
             if (when := dt_util.parse_datetime(key)) is not None:
-                result.setdefault(when, (value[0], value[1]))
+                result.setdefault(when, Weather(*value))
         if not (entity_id := self.weather_entity):
             return result
 
@@ -972,36 +1239,49 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         """Compare the day-ahead forecasts of past days with the measured energy.
 
         Every day with a stored day-ahead forecast is evaluated once, so the
-        history is complete right after an update as well. Returns the
-        evaluations of the kept days, oldest first.
+        history is complete right after an update as well. The variants
+        recorded for comparison are evaluated along with the forecast itself.
+        Returns the evaluations of the kept days, oldest first.
         """
-        evaluated: dict[str, dict[str, Any] | None] = self.stored[
-            "accuracy"
-        ].setdefault(target, {})
+        accuracy: dict[str, dict[str, dict[str, Any] | None]] = self.stored["accuracy"]
+        keys = [
+            target,
+            *(
+                variant_key(target, variant)
+                for variant in (VARIANT_STANDARD, VARIANT_PROFILE, VARIANT_RADIATION)
+            ),
+        ]
+        for key in keys:
+            accuracy.setdefault(key, {})
         yesterday = (today - timedelta(days=1)).isoformat()
         pending = sorted(
-            day
+            (day, key)
             for day, forecasts in self.stored["day_ahead"].items()
-            if day <= yesterday and forecasts.get(target) and day not in evaluated
+            for key in keys
+            if day <= yesterday and forecasts.get(key) and day not in accuracy[key]
         )
         if pending:
-            start, _ = local_day_bounds(date.fromisoformat(pending[0]))
+            start, _ = local_day_bounds(date.fromisoformat(pending[0][0]))
             _, end = local_day_bounds(today - timedelta(days=1))
             actual = await self._async_target_history(target, entity_id, start, end)
-            for day in pending:
-                result = _evaluate_day(
-                    day, self.stored["day_ahead"][day][target], actual
-                )
+            for day, key in pending:
+                result = _evaluate_day(day, self.stored["day_ahead"][day][key], actual)
                 if result is None and day == yesterday:
                     # Statistics of the last hour are compiled a few minutes
                     # late; try again with the next update.
                     continue
                 # Older days without complete measurements stay unevaluated.
-                evaluated[day] = result
+                accuracy[key][day] = result
 
         cutoff = (today - timedelta(days=DAY_AHEAD_KEEP_DAYS)).isoformat()
-        for day in [day for day in evaluated if day < cutoff]:
-            del evaluated[day]
+        for key in keys:
+            for day in [day for day in accuracy[key] if day < cutoff]:
+                del accuracy[key][day]
+        return self._evaluated(target)
+
+    def _evaluated(self, key: str) -> list[dict[str, Any]]:
+        """Return the evaluated days of a forecast or variant, oldest first."""
+        evaluated = self.stored["accuracy"].get(key) or {}
         return [result for _, result in sorted(evaluated.items()) if result]
 
 
@@ -1023,6 +1303,9 @@ def _evaluate_day(
         ),
         "forecast_kwh": round(sum(predicted) / 1000, 3),
         "actual_kwh": round(sum(measured) / 1000, 3),
+        "deviation_percent": _round_or_none(
+            (sum(predicted) / sum(measured) - 1) * 100 if sum(measured) > 0 else None
+        ),
     }
 
 
@@ -1032,9 +1315,9 @@ def _round_or_none(value: float | None) -> float | None:
 
 def _weather_from_state(state: State | None, default_unit: str) -> Weather:
     if state is None:
-        return (None, None)
+        return NO_WEATHER
     attributes = state.attributes
-    return (
+    return Weather(
         _cloud_fraction(attributes.get(ATTR_WEATHER_CLOUD_COVERAGE)),
         to_celsius(
             attributes.get(ATTR_WEATHER_TEMPERATURE),
@@ -1050,12 +1333,12 @@ def _hourly_weather_from_states(
     result: dict[datetime, Weather] = {}
     ordered = sorted(states, key=lambda state: state.last_updated)
     index = 0
-    current: Weather = (None, None)
+    current = NO_WEATHER
     for hour in hours_between(start, end):
         middle = hour + timedelta(minutes=30)
         while index < len(ordered) and ordered[index].last_updated <= middle:
             current = _weather_from_state(ordered[index], default_unit)
             index += 1
-        if current != (None, None):
+        if current != NO_WEATHER:
             result[hour] = current
     return result

@@ -19,6 +19,7 @@ async def async_get_config_entry_diagnostics(
     coordinator = entry.runtime_data
     data = coordinator.data
     stored = coordinator.stored
+    days, radiation, standard = coordinator.radiation_comparison()
     return {
         "config": coordinator.config,
         "trained_at": stored.get("trained_at"),
@@ -37,6 +38,16 @@ async def async_get_config_entry_diagnostics(
         }
         if data
         else None,
+        "skill": data.skill if data else None,
+        "active_models": data.models if data else None,
+        # Mean hourly error in Wh of both PV models on the same days.
+        "radiation_comparison": {
+            "days": days,
+            "radiation_mae_wh": round(radiation / days, 1) if days else None,
+            "standard_mae_wh": round(standard / days, 1) if days else None,
+        },
+        "learned_battery": stored.get("battery"),
+        "intraday_factor": data.intraday_factor if data else None,
         "weather_log_hours": len(stored.get("weather", {})),
         "weather_forecast_available": data.weather_available if data else None,
         "weather_source": data.weather_source if data else None,

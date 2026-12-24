@@ -1,6 +1,6 @@
 """Shared fixtures."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -98,6 +98,19 @@ def synthetic_energy(entity_id: str, start: datetime, end: datetime) -> dict:
         result[hour] = synthetic_value(entity_id, hour)
         hour += timedelta(hours=1)
     return result
+
+
+@pytest.fixture
+def cap_pv(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Return a function that throttles the synthetic PV system."""
+
+    def _cap(limit: float) -> None:
+        monkeypatch.setattr(
+            f"{__name__}.pv_wh",
+            lambda hour: min(limit, 5000 * clear_sky_index(BERLIN, hour)),
+        )
+
+    return _cap
 
 
 @pytest.fixture

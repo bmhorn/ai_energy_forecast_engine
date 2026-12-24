@@ -4,27 +4,33 @@ This module is deliberately free of Home Assistant imports and third-party
 dependencies (no NumPy), so it runs on every Home Assistant installation and
 can be unit tested in isolation.
 
-Two model families exist per target (``pv`` and ``consumption``):
+These models exist per target (``pv`` and ``consumption``):
 
 * ``profile``: a baseline that averages recent hours with the same hour of day
   (and, for consumption, the same day type: working day or day off).
 * ``ridge``: a ridge regression on calendar, sun position and weather features.
+* ``radiation`` (PV only): a ridge regression on direct and diffuse radiation.
 
-``train`` fits both, compares them on the most recent days and keeps the ridge
-model only if it beats the baseline there. Models are plain dicts so they can
-be stored as JSON.
+``train`` fits all of them, compares the first two on the most recent days and
+keeps the ridge model only if it beats the baseline there. The radiation model
+is a candidate: the coordinator records its day-ahead forecasts and switches
+to it once they have proven better. Models are plain dicts so they can be
+stored as JSON.
 
 PV production can be capped (inverter or feed-in limit, possibly changing
 over time). With per-hour ``limits`` the capped hours are left out of
 training, because they do not show what the weather would have allowed, and
-forecasts are clipped to the limit of each hour.
+forecasts are clipped to the limit of each hour. A limit that the measured
+production exceeds regularly does not limit the PV system (typically it is the
+AC output limit of a hybrid inverter, while the surplus charges the battery on
+the DC side) and is ignored.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC as _UTC, datetime, timedelta, tzinfo
 import math
 from typing import Any, Literal
@@ -45,6 +51,17 @@ HEATING_BASE_TEMPERATURE = 15.0
 COOLING_BASE_TEMPERATURE = 22.0
 # Hours at or above this share of the PV limit count as capped.
 CAPPED_SHARE = 0.97
+# A limit is ignored if at least this many hours, and this share of the hours
+# at the limit, exceed it by the margin. Single hours can exceed a changing
+# limit, because only one value per hour is known.
+EXCEEDED_MARGIN = 1.05
+EXCEEDED_MIN_HOURS = 3
+EXCEEDED_MIN_SHARE = 0.25
+# Recent days count more in the radiation model, because the shading changes
+# with the height of the sun.
+RADIATION_HALF_LIFE_DAYS = 14
+# Weight of the forecast against today's measurements, as share of the peak.
+INTRADAY_PRIOR_SHARE = 0.2
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +72,8 @@ class HourInput:
     cloud: float | None = None  # cloud coverage as fraction 0..1
     temperature: float | None = None  # always °C, see coordinator.to_celsius
     day_off: bool | None = None  # weekend or holiday; None: derive from weekday
+    direct: float | None = None  # direct normal irradiance in W/m², hourly mean
+    diffuse: float | None = None  # diffuse radiation in W/m², hourly mean
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +91,8 @@ class TrainResult:
 
     model: dict[str, Any] | None
     metrics: dict[str, Any]
+    # Models that run alongside the selected one for comparison, by kind.
+    candidates: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
@@ -203,13 +224,20 @@ def _solve(matrix: list[list[float]], vector: list[float]) -> list[float]:
     return solution
 
 
-def _ridge(rows: Sequence[Sequence[float]], targets: Sequence[float]) -> list[float]:
+def _ridge(
+    rows: Sequence[Sequence[float]],
+    targets: Sequence[float],
+    weights: Sequence[float] | None = None,
+) -> list[float]:
     size = len(rows[0])
+    if weights is None:
+        weights = [1.0] * len(rows)
     xtx = [[0.0] * size for _ in range(size)]
     xty = [0.0] * size
-    for row, target in zip(rows, targets, strict=True):
+    for row, target, weight in zip(rows, targets, weights, strict=True):
         nonzero = [(i, v) for i, v in enumerate(row) if v]
-        for i, vi in nonzero:
+        for i, value in nonzero:
+            vi = value * weight
             xty[i] += vi * target
             line = xtx[i]
             for j, vj in nonzero:
@@ -273,6 +301,66 @@ def _fit_ridge(
     }
 
 
+def _radiation_features(hour: HourInput) -> list[float]:
+    # Direct radiation per UTC hour captures orientation and shading; diffuse
+    # radiation comes from the whole sky and works the same at any hour.
+    row = [0.0] * 24
+    row[hour.start.astimezone(_UTC).hour] = hour.direct or 0.0
+    return [*row, hour.diffuse or 0.0]
+
+
+def has_radiation(hour: HourInput) -> bool:
+    """Return whether the radiation of an hour is known."""
+    return hour.direct is not None and hour.diffuse is not None
+
+
+def _fit_radiation(
+    hours: Sequence[HourInput], values: Sequence[float]
+) -> dict[str, Any]:
+    newest = hours[-1].start
+    return {
+        "kind": "radiation",
+        "target": "pv",
+        "coef": _ridge(
+            [_radiation_features(hour) for hour in hours],
+            values,
+            [
+                0.5
+                ** ((newest - hour.start) / timedelta(days=RADIATION_HALF_LIFE_DAYS))
+                for hour in hours
+            ],
+        ),
+    }
+
+
+def limit_exceeded(values: Sequence[float], limits: Sequence[float | None]) -> bool:
+    """Return whether the measured energy shows that the limit does not apply."""
+    shares = [
+        value / limit for value, limit in zip(values, limits, strict=True) if limit
+    ]
+    above = sum(share > EXCEEDED_MARGIN for share in shares)
+    at_limit = sum(share >= CAPPED_SHARE for share in shares)
+    return above >= EXCEEDED_MIN_HOURS and above >= EXCEEDED_MIN_SHARE * at_limit
+
+
+def learned_peak(values: Sequence[float]) -> float | None:
+    """Return the highest hourly energy seen, ignoring two possible glitches."""
+    ordered = sorted(values, reverse=True)
+    return ordered[2] if len(ordered) > 2 and ordered[2] > 0 else None
+
+
+def intraday_factor(
+    predicted: Sequence[float], actual: Sequence[float], peak: float
+) -> float:
+    """Return how much more or less PV energy today brings than forecast.
+
+    Compares the finished hours of today. The prior keeps the factor close to
+    one early in the day, when little energy has been measured.
+    """
+    prior = INTRADAY_PRIOR_SHARE * peak
+    return (sum(actual) + prior) / (sum(predicted) + prior)
+
+
 def predict(
     model: Mapping[str, Any],
     hours: Sequence[HourInput],
@@ -288,7 +376,11 @@ def predict(
                 _profile_key(target, hour, location), model["fallback"]
             )
         else:
-            features = _features(target, hour, location, model["means"])
+            features = (
+                _radiation_features(hour)
+                if model["kind"] == "radiation"
+                else _features(target, hour, location, model["means"])
+            )
             value = sum(c * f for c, f in zip(model["coef"], features, strict=True))
         if target == "pv" and clear_sky_index(location, hour.start) == 0.0:
             value = 0.0
@@ -336,7 +428,8 @@ def train(
     if not hours:
         return TrainResult(None, {"samples": 0, "selected": None})
 
-    if limits is None:
+    exceeded = limits is not None and limit_exceeded(values, limits)
+    if limits is None or exceeded:
         limits = [None] * len(hours)
     usable = [
         limit is None or value < CAPPED_SHARE * limit
@@ -352,6 +445,10 @@ def train(
     }
     if any(limit is not None for limit in limits):
         metrics["capped_hours"] = usable.count(False)
+    if target == "pv":
+        metrics["limit_exceeded"] = exceeded
+        if (peak := learned_peak(values)) is not None:
+            metrics["learned_peak_w"] = round(peak)
 
     def fit(kind: str, end: int) -> dict[str, Any] | None:
         fit_hours = [h for h, ok in zip(hours[:end], usable, strict=False) if ok]
@@ -361,10 +458,26 @@ def train(
         fitter = _fit_profile if kind == "profile" else _fit_ridge
         return fitter(target, fit_hours, fit_values, location)
 
+    # The baseline is always kept to show how much the forecast adds to it.
+    candidates = {}
+    if (profile := fit("profile", len(hours))) is not None:
+        candidates["profile"] = profile
+
     if span_days < MIN_DAYS_FOR_ML:
         metrics["selected"] = "profile"
         metrics["reason"] = f"less than {MIN_DAYS_FOR_ML} days of history"
-        return TrainResult(fit("profile", len(hours)), metrics)
+        return TrainResult(profile, metrics, candidates)
+
+    if target == "pv":
+        known = [
+            (hour, value)
+            for hour, value, ok in zip(hours, values, usable, strict=True)
+            if ok and has_radiation(hour)
+        ]
+        if len(known) >= MIN_DAYS_FOR_ML * 24:
+            candidates["radiation"] = _fit_radiation(
+                [hour for hour, _ in known], [value for _, value in known]
+            )
 
     split = hours[-1].start - timedelta(days=VALIDATION_DAYS)
     idx = next(i for i, h in enumerate(hours) if h.start > split)
@@ -388,13 +501,13 @@ def train(
     if mae_ridge is not None and (mae_profile is None or mae_ridge < mae_profile):
         try:
             metrics["selected"] = "ridge"
-            return TrainResult(fit("ridge", len(hours)), metrics)
+            return TrainResult(fit("ridge", len(hours)), metrics, candidates)
         except ValueError:
             pass
 
     metrics["selected"] = "profile"
     metrics["reason"] = "ridge model did not beat the baseline"
-    return TrainResult(fit("profile", len(hours)), metrics)
+    return TrainResult(profile, metrics, candidates)
 
 
 def _round(value: float | None) -> float | None:

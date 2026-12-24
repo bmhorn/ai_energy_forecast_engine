@@ -43,30 +43,38 @@
               "battery_min_soc_entity": "Minimaler Ladestand",
               "battery_max_soc_entity": "Maximaler Ladestand",
               "battery_power_w": "Maximale Lade-/Entladeleistung",
-              "battery_efficiency": "Wirkungsgrad"
+              "battery_efficiency": "Wirkungsgrad",
+              "ac_limit_w": "AC-Ausgangsleistung (fest)",
+              "ac_limit_entity": "AC-Ausgangsleistung (Entität)",
+              "battery_release_entity": "Entladefreigabe",
+              "battery_release_soc": "Entladefreigabe ab Ladestand"
             },
             "data_description": {
               "battery_soc_entity": "Sensor mit dem aktuellen Ladestand in %.",
               "battery_capacity_entity": "Entität mit der nutzbaren Gesamtkapazität (Wh oder kWh; ohne Einheit gilt kWh). Hat sie keinen gültigen Wert, gilt die feste Kapazität.",
-              "battery_capacity_kwh": "Nutzbare Gesamtkapazität des Speichers, falls keine Entität dafür existiert.",
+              "battery_capacity_kwh": "Nutzbare Gesamtkapazität des Speichers, falls keine Entität dafür existiert. Startwert, bis genug Messwerte vorliegen: Mit Sensoren für Batterie-Ladung und -Entladung (Abschnitt Netzbilanz) lernt die Integration die tatsächliche Kapazität.",
               "battery_min_soc_entity": "Optional: Entität mit dem minimalen Ladestand (Entladegrenze/Reserve) in %. Ohne Angabe gilt 0 %.",
               "battery_max_soc_entity": "Optional: Entität mit dem maximalen Ladestand (Ladegrenze) in %. Ohne Angabe gilt 100 %.",
               "battery_power_w": "Optional: höchste Lade- bzw. Entladeleistung des Speichers. Ohne Angabe unbegrenzt.",
-              "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %)."
+              "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %). Startwert, bis er aus den Messwerten gelernt ist.",
+              "ac_limit_w": "Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. Überschüssige PV-Leistung lädt trotzdem den Akku. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
+              "ac_limit_entity": "Optional: Entität mit der aktuellen AC-Ausgangsleistungsgrenze (W oder kW; ohne Einheit gilt W).",
+              "battery_release_entity": "Optional, für Regelungen mit Entladezyklus: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
+              "battery_release_soc": "Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität für die Entladefreigabe."
             }
           },
           "advanced": {
             "name": "Erweitert",
             "description": "Optionale Einstellungen für genauere Prognosen.",
             "data": {
-              "pv_limit_w": "PV-Leistungsgrenze (fest)",
+              "pv_limit_w": "PV-Leistung (Startwert)",
               "pv_limit_entity": "PV-Leistungsgrenze (Entität)",
               "excluded_entities": "Großverbraucher",
               "workday_entity": "Arbeitstag-Sensor"
             },
             "data_description": {
-              "pv_limit_w": "Feste maximale Leistung der PV-Anlage (Wechselrichter- oder Einspeisegrenze). Stunden an der Grenze werden nicht zum Lernen verwendet, die Prognose wird darauf begrenzt. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
-              "pv_limit_entity": "Entität mit der aktuell gültigen Leistungsgrenze, z. B. eine dynamische Einspeisebegrenzung (sensor, number oder input_number in W oder kW; ohne Einheit gilt W). Für das Lernen wird die Grenze je Stunde aus der Historie gelesen, für die Prognose gilt der aktuelle Wert. Hat sie keinen gültigen Wert, gilt die feste Grenze.",
+              "pv_limit_w": "Maximale Leistung der PV-Anlage in W. Liegen die Messwerte regelmäßig darüber, ersetzt die Integration den Wert durch die gemessene Spitzenleistung. Sonst gilt er als Grenze: Stunden an der Grenze werden nicht zum Lernen verwendet, die Prognose wird darauf begrenzt.",
+              "pv_limit_entity": "Entität mit einer Grenze, die die PV-Erzeugung selbst drosselt, z. B. eine dynamische Einspeisebegrenzung ohne Speicher (sensor, number oder input_number in W oder kW; ohne Einheit gilt W). Die AC-Ausgangsleistung eines Hybridwechselrichters gehört stattdessen in den Abschnitt Akku-Prognose. Für das Lernen wird die Grenze je Stunde aus der Historie gelesen, für die Prognose gilt der aktuelle Wert.",
               "excluded_entities": "Energiesensoren von Verbrauchern wie Wallbox oder Wärmepumpe. Sie werden vom Verbrauch abgezogen; die Verbrauchsprognose gilt dann für den übrigen Haushalt.",
               "workday_entity": "Sensor der Workday-Integration. Feiertage werden dann wie Wochenenden behandelt."
             }
@@ -93,7 +101,10 @@
       "battery_soc_invalid": "Der Akkustand-Sensor wurde nicht gefunden oder liefert keinen Wert in %.",
       "battery_without_capacity": "Bitte die Kapazität des Akkus angeben, als Entität oder als festen Wert.",
       "battery_capacity_invalid": "Die Kapazitäts-Entität wurde nicht gefunden oder liefert keine Energie (Wh oder kWh).",
-      "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %."
+      "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %.",
+      "ac_limit_invalid": "Die Entität für die AC-Ausgangsleistung wurde nicht gefunden oder liefert keine Leistung (z. B. W oder kW).",
+      "battery_release_incomplete": "Für die Entladefreigabe werden sowohl die Entität als auch der Ladestand benötigt.",
+      "battery_release_invalid": "Die Entität für die Entladefreigabe wurde nicht gefunden."
     }
   },
   "options": {
@@ -139,30 +150,38 @@
               "battery_min_soc_entity": "Minimaler Ladestand",
               "battery_max_soc_entity": "Maximaler Ladestand",
               "battery_power_w": "Maximale Lade-/Entladeleistung",
-              "battery_efficiency": "Wirkungsgrad"
+              "battery_efficiency": "Wirkungsgrad",
+              "ac_limit_w": "AC-Ausgangsleistung (fest)",
+              "ac_limit_entity": "AC-Ausgangsleistung (Entität)",
+              "battery_release_entity": "Entladefreigabe",
+              "battery_release_soc": "Entladefreigabe ab Ladestand"
             },
             "data_description": {
               "battery_soc_entity": "Sensor mit dem aktuellen Ladestand in %.",
               "battery_capacity_entity": "Entität mit der nutzbaren Gesamtkapazität (Wh oder kWh; ohne Einheit gilt kWh). Hat sie keinen gültigen Wert, gilt die feste Kapazität.",
-              "battery_capacity_kwh": "Nutzbare Gesamtkapazität des Speichers, falls keine Entität dafür existiert.",
+              "battery_capacity_kwh": "Nutzbare Gesamtkapazität des Speichers, falls keine Entität dafür existiert. Startwert, bis genug Messwerte vorliegen: Mit Sensoren für Batterie-Ladung und -Entladung (Abschnitt Netzbilanz) lernt die Integration die tatsächliche Kapazität.",
               "battery_min_soc_entity": "Optional: Entität mit dem minimalen Ladestand (Entladegrenze/Reserve) in %. Ohne Angabe gilt 0 %.",
               "battery_max_soc_entity": "Optional: Entität mit dem maximalen Ladestand (Ladegrenze) in %. Ohne Angabe gilt 100 %.",
               "battery_power_w": "Optional: höchste Lade- bzw. Entladeleistung des Speichers. Ohne Angabe unbegrenzt.",
-              "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %)."
+              "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %). Startwert, bis er aus den Messwerten gelernt ist.",
+              "ac_limit_w": "Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. Überschüssige PV-Leistung lädt trotzdem den Akku. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
+              "ac_limit_entity": "Optional: Entität mit der aktuellen AC-Ausgangsleistungsgrenze (W oder kW; ohne Einheit gilt W).",
+              "battery_release_entity": "Optional, für Regelungen mit Entladezyklus: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
+              "battery_release_soc": "Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität für die Entladefreigabe."
             }
           },
           "advanced": {
             "name": "Erweitert",
             "description": "Optionale Einstellungen für genauere Prognosen.",
             "data": {
-              "pv_limit_w": "PV-Leistungsgrenze (fest)",
+              "pv_limit_w": "PV-Leistung (Startwert)",
               "pv_limit_entity": "PV-Leistungsgrenze (Entität)",
               "excluded_entities": "Großverbraucher",
               "workday_entity": "Arbeitstag-Sensor"
             },
             "data_description": {
-              "pv_limit_w": "Feste maximale Leistung der PV-Anlage (Wechselrichter- oder Einspeisegrenze). Stunden an der Grenze werden nicht zum Lernen verwendet, die Prognose wird darauf begrenzt. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
-              "pv_limit_entity": "Entität mit der aktuell gültigen Leistungsgrenze, z. B. eine dynamische Einspeisebegrenzung (sensor, number oder input_number in W oder kW; ohne Einheit gilt W). Für das Lernen wird die Grenze je Stunde aus der Historie gelesen, für die Prognose gilt der aktuelle Wert. Hat sie keinen gültigen Wert, gilt die feste Grenze.",
+              "pv_limit_w": "Maximale Leistung der PV-Anlage in W. Liegen die Messwerte regelmäßig darüber, ersetzt die Integration den Wert durch die gemessene Spitzenleistung. Sonst gilt er als Grenze: Stunden an der Grenze werden nicht zum Lernen verwendet, die Prognose wird darauf begrenzt.",
+              "pv_limit_entity": "Entität mit einer Grenze, die die PV-Erzeugung selbst drosselt, z. B. eine dynamische Einspeisebegrenzung ohne Speicher (sensor, number oder input_number in W oder kW; ohne Einheit gilt W). Die AC-Ausgangsleistung eines Hybridwechselrichters gehört stattdessen in den Abschnitt Akku-Prognose. Für das Lernen wird die Grenze je Stunde aus der Historie gelesen, für die Prognose gilt der aktuelle Wert.",
               "excluded_entities": "Energiesensoren von Verbrauchern wie Wallbox oder Wärmepumpe. Sie werden vom Verbrauch abgezogen; die Verbrauchsprognose gilt dann für den übrigen Haushalt.",
               "workday_entity": "Sensor der Workday-Integration. Feiertage werden dann wie Wochenenden behandelt."
             }
@@ -189,7 +208,10 @@
       "battery_soc_invalid": "Der Akkustand-Sensor wurde nicht gefunden oder liefert keinen Wert in %.",
       "battery_without_capacity": "Bitte die Kapazität des Akkus angeben, als Entität oder als festen Wert.",
       "battery_capacity_invalid": "Die Kapazitäts-Entität wurde nicht gefunden oder liefert keine Energie (Wh oder kWh).",
-      "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %."
+      "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %.",
+      "ac_limit_invalid": "Die Entität für die AC-Ausgangsleistung wurde nicht gefunden oder liefert keine Leistung (z. B. W oder kW).",
+      "battery_release_incomplete": "Für die Entladefreigabe werden sowohl die Entität als auch der Ladestand benötigt.",
+      "battery_release_invalid": "Die Entität für die Entladefreigabe wurde nicht gefunden."
     }
   },
   "entity": {
@@ -253,6 +275,18 @@
       },
       "battery_grid_export_tomorrow": {
         "name": "Einspeisung Prognose morgen"
+      },
+      "pv_deviation_yesterday": {
+        "name": "PV Abweichung Tagessumme gestern"
+      },
+      "consumption_deviation_yesterday": {
+        "name": "Verbrauch Abweichung Tagessumme gestern"
+      },
+      "pv_skill": {
+        "name": "PV Vorteil gegenüber Baseline"
+      },
+      "consumption_skill": {
+        "name": "Verbrauch Vorteil gegenüber Baseline"
       }
     }
   },
@@ -266,6 +300,10 @@
     "no_history": {
       "title": "{title}: keine Historie für {entity_id}",
       "description": "Für **{entity_id}** gibt es in den Langzeitstatistiken der letzten 60 Tage keine Werte, daher kann keine Prognose erstellt werden.\n\nPrüfe, ob der Sensor die state_class `total` oder `total_increasing` hat und ob der Recorder ihn aufzeichnet. Statistiken entstehen stündlich; nach dem Beheben verschwindet dieser Hinweis beim nächsten Training (spätestens nach einer Stunde)."
+    },
+    "pv_limit_exceeded": {
+      "title": "{title}: {entity_id} begrenzt die PV-Leistung nicht",
+      "description": "Die gemessene PV-Leistung liegt regelmäßig über der eingetragenen Grenze **{entity_id}** (Spitze etwa {peak} W). Vermutlich ist das die AC-Ausgangsleistung eines Hybridwechselrichters, während der Überschuss direkt den Akku lädt.\n\nDie Prognose ignoriert die Grenze jetzt. Entferne sie unter **Konfigurieren** im Abschnitt *Erweitert* und trage sie bei Bedarf unter *Akku-Prognose* als AC-Ausgangsleistung ein."
     }
   }
 }

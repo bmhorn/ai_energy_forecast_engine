@@ -129,8 +129,25 @@ braucht den PV-Sensor und einen Verbrauch (Sensor oder Netzbilanz).
 | Maximaler Ladestand | Optional: Entität mit der Ladegrenze in %. Ohne Angabe 100 %. |
 | Maximale Lade-/Entladeleistung | Optional: in W. Ohne Angabe unbegrenzt. |
 | Wirkungsgrad | Optional: Wirkungsgrad für Laden und Entladen zusammen, Standard 90 %. |
+| AC-Ausgangsleistung (fest / Entität) | Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. PV-Leistung darüber lädt trotzdem den Akku. |
+| Entladefreigabe | Optional: Entität (`binary_sensor`, `switch` oder `input_boolean`), die an ist, solange die Regelung das Entladen erlaubt. |
+| Entladefreigabe ab Ladestand | Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität. |
 
-Der Akku wird nicht gelernt, sondern simuliert: Stunde für Stunde lädt der
+**Kapazität und Wirkungsgrad** sind Startwerte. Sind in der
+[Netzbilanz](#verbrauch-aus-der-netzbilanz) Sensoren für Batterie-Ladung und
+-Entladung eingetragen und hat der Akkustand eine Langzeitstatistik, lernt die
+Integration beide Werte täglich aus den Messdaten. Weicht die gelernte
+Kapazität um mehr als die Hälfte von der eingetragenen ab, gilt weiter der
+Startwert.
+
+**Entladefreigabe:** Manche Regelungen zur Nulleinspeisung entladen den Akku
+in Zyklen: Er wird erst ab einem bestimmten Ladestand freigegeben und danach
+bis zum minimalen Ladestand entladen. Ohne diese Angabe nimmt die Simulation
+an, dass der Akku jederzeit entladen wird. Bei der
+[Solakon ONE Nulleinspeisung](https://github.com/D4nte85/Solakon-One-Nulleinspeisung-integration)
+ist das der Sensor *Zyklus aktiv*.
+
+Der Akkustand wird simuliert: Stunde für Stunde lädt der
 PV-Überschuss ihn auf, der Fehlbetrag entlädt ihn, jeweils innerhalb von
 minimalem und maximalem Ladestand. Startwert ist der aktuelle Akkustand, die
 Simulation läuft alle 5 Minuten neu. Angenommen wird der übliche
@@ -144,8 +161,8 @@ Im Abschnitt **Erweitert** stehen diese optionalen Felder:
 
 | Feld | Beschreibung |
 | --- | --- |
-| PV-Leistungsgrenze (fest) | Maximale PV-Leistung in W, etwa durch den Wechselrichter oder eine Einspeisegrenze. |
-| PV-Leistungsgrenze (Entität) | Eine Entität (`sensor`, `number` oder `input_number` in W oder kW) mit der aktuell gültigen Grenze, z. B. für eine dynamische Einspeisebegrenzung. Ist zusätzlich die feste Grenze gesetzt, gilt sie, wenn die Entität keinen gültigen Wert liefert. |
+| PV-Leistung (Startwert) | Maximale PV-Leistung in W. Zeigen die Messwerte, dass die Anlage mehr leistet, gilt stattdessen die gemessene Spitzenleistung mit etwas Reserve. |
+| PV-Leistungsgrenze (Entität) | Eine Entität (`sensor`, `number` oder `input_number` in W oder kW) mit einer Grenze, die die PV-Erzeugung selbst drosselt, z. B. eine dynamische Einspeisebegrenzung. Liefert sie keinen gültigen Wert, gilt der Startwert. |
 | Großverbraucher | Energiesensoren von Verbrauchern wie Wallbox oder Wärmepumpe. Sie werden vom Verbrauch abgezogen, die Prognose gilt dann für den übrigen Haushalt. |
 | Arbeitstag-Sensor | Ein Sensor der [Workday-Integration](https://www.home-assistant.io/integrations/workday/). Feiertage gelten dann wie Wochenenden. |
 
@@ -153,6 +170,12 @@ Stunden, in denen die PV-Anlage an ihrer Grenze lief, lernt das Modell
 nicht. Die Prognose wird auf die Grenze gekappt. Beim Lernen nimmt die
 Integration für jede Stunde die Grenze, die damals galt, für die Prognose den
 aktuellen Wert.
+
+Liegt die gemessene PV-Leistung regelmäßig über der Grenze, begrenzt sie die
+PV-Anlage offenbar nicht und wird ignoriert. Kommt sie aus einer Entität, zeigt
+Home Assistant dazu einen Reparaturhinweis. Häufigste Ursache ist die
+AC-Ausgangsleistung eines Hybridwechselrichters. Sie gehört in den Abschnitt
+[Akku-Prognose](#akku-prognose).
 
 Alle Einstellungen lassen sich später unter **Konfigurieren** ändern. Danach
 trainiert die Integration sofort neu.
@@ -170,6 +193,8 @@ Für PV und Verbrauch gibt es jeweils diese Sensoren:
 | Prognose nächste Stunde | kWh | Erwartete Energie in der nächsten Stunde. |
 | Prognosefehler gestern | Wh | Mittlere Abweichung pro Stunde zwischen Prognose und Messung für gestern (Diagnose). |
 | Prognosefehler gestern (Prozent) | % | Summe der stündlichen Abweichungen im Verhältnis zur gemessenen Energie (Diagnose). |
+| Abweichung Tagessumme gestern | % | Um wie viel die Prognose für den ganzen Tag zu hoch (+) oder zu niedrig (−) war (Diagnose). |
+| Vorteil gegenüber Baseline | % | Um wie viel der stündliche Fehler kleiner ist als bei einer Prognose aus reinen Durchschnittswerten, über die letzten bis zu 31 Tage. Negative Werte bedeuten, dass die Baseline besser war (Diagnose). |
 
 Die Sensoren *Prognose heute* und *Prognose morgen* liefern die Stundenwerte
 im Attribut `forecast`. *Prognose heute* enthält zusätzlich im Attribut
@@ -192,7 +217,10 @@ model: ridge
 ```
 
 Das Attribut `model` zeigt, welches Modell gerade aktiv ist: `profile` für die
-Baseline, `ridge` für die Regression (siehe [Funktionsweise](#funktionsweise)).
+Baseline, `ridge` für die Regression, `radiation` für das Strahlungsmodell
+(siehe [Funktionsweise](#funktionsweise)). *PV Prognose heute* zeigt im Attribut
+`intraday_factor`, mit welchem Faktor der Rest des Tages anhand der heutigen
+Messwerte korrigiert wurde.
 
 *Prognosefehler gestern* liefert im Attribut `history` die Auswertung der
 Vortagesprognosen der letzten 31 Tage, ältester Tag zuerst. Auch dieses
@@ -206,6 +234,7 @@ history:
     wape_percent: 14.2
     forecast_kwh: 9.8
     actual_kwh: 10.4
+    deviation_percent: -5.8
 ```
 
 ### Akku-Sensoren
@@ -315,7 +344,8 @@ an deine Installation anpassen:
 
 1. **Daten:** Die Integration liest die stündliche Energie der letzten
    60 Tage aus den Langzeitstatistiken von Home Assistant. Dazu kommen
-   Bewölkung und Temperatur. Diese stammen von Open-Meteo, aus einem eigenen
+   Bewölkung, Temperatur und (nur mit Open-Meteo) Sonnenstrahlung. Diese
+   Daten stammen von Open-Meteo, aus einem eigenen
    Wetterprotokoll der Integration oder aus dem Verlauf der Wetter-Entität.
 2. **Modelle:**
    - *Baseline:* der Mittelwert gleicher Stunden aus den letzten Tagen, beim
@@ -323,12 +353,20 @@ an deine Installation anpassen:
    - *Regression:* Für PV werden Sonnenstand, Bewölkung und Temperatur
      ausgewertet. Für den Verbrauch zählen Uhrzeit, Tagtyp sowie Heiz- und
      Kühlbedarf anhand der Temperatur.
+   - *Strahlungsmodell* (nur PV, nur mit Open-Meteo): lernt aus direkter und
+     diffuser Sonnenstrahlung, wobei jüngere Tage stärker zählen. In Europa
+     kommt die Strahlung aus dem Wettermodell ICON-EU.
 3. **Modellwahl:** Ab 14 Tagen Historie treten beide Modelle gegeneinander an.
    Gewertet wird, welches die jeweils letzten 7 Tage besser getroffen hätte.
    Nur wenn die Regression gewinnt, wird sie verwendet. Vorher gilt die
-   Baseline.
+   Baseline. Das Strahlungsmodell läuft zunächst nur im Hintergrund mit. Es
+   wird aktiv, sobald seine echten Vortagesprognosen an mindestens 14 Tagen
+   ausgewertet sind und im Schnitt besser waren. Den aktuellen Vergleich
+   enthält die Diagnosedatei.
 4. **Aktualisierung:** Die Prognose wird stündlich erneuert, das Training
-   läuft einmal täglich im Hintergrund.
+   läuft einmal täglich im Hintergrund. Bei PV passt die Integration den Rest
+   des Tages an die bisherigen Messwerte an: War der Vormittag trüber als
+   vorhergesagt, sinkt auch die Prognose für den Nachmittag.
 5. **Erfolgskontrolle:** Die am Vortag erstellte Prognose wird am nächsten Tag
    mit den Messwerten verglichen. Die Integration hebt die Vortagesprognosen
    31 Tage lang auf. Deshalb ist der Verlauf auch nach einem Update sofort
@@ -350,7 +388,7 @@ aufgezeichnet wird.
 **Die Prognose ist ungenau.**
 In den ersten zwei Wochen gilt nur die Baseline. Mit Open-Meteo lernt das
 Modell schneller, weil die Wetterhistorie sofort vollständig ist. Mit
-Leistungsgrenze, Großverbrauchern und Arbeitstag-Sensor wird es meist
+Großverbrauchern und Arbeitstag-Sensor wird es meist
 genauer.
 
 **Open-Meteo ist nicht erreichbar.**

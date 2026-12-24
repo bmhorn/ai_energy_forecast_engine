@@ -65,9 +65,31 @@ def test_parse_averages_start_and_end_of_hour() -> None:
         }
     }
     weather = parse_hourly(data)
-    assert weather[start] == (pytest.approx(0.4), 10.0)
+    assert weather[start][:2] == (pytest.approx(0.4), 10.0)
     # The last hour has no successor and keeps its own values.
-    assert weather[start + timedelta(hours=1)] == (pytest.approx(0.6), None)
+    assert weather[start + timedelta(hours=1)][:2] == (pytest.approx(0.6), None)
+
+
+def test_parse_radiation_of_several_models() -> None:
+    start = datetime(2026, 6, 1, 10, tzinfo=UTC)
+    data = {
+        "hourly": {
+            "time": [int((start + timedelta(hours=i)).timestamp()) for i in range(3)],
+            "cloud_cover_best_match": [20, 60, 60],
+            "cloud_cover_icon_eu": [100, 100, 100],
+            "temperature_2m_best_match": [10, 10, 10],
+            "direct_normal_irradiance_best_match": [1, 2, 3],
+            "diffuse_radiation_best_match": [4, 5, 6],
+            "direct_normal_irradiance_icon_eu": [100, 200, None],
+            "diffuse_radiation_icon_eu": [40, 50, 60],
+        }
+    }
+    weather = parse_hourly(data)
+    # Radiation is the mean of the preceding hour: the value at 11 is for 10.
+    assert weather[start] == (pytest.approx(0.4), 10, 200, 50)
+    # A gap in one model is filled with both values of the other one.
+    assert weather[start + timedelta(hours=1)][2:] == (3, 6)
+    assert weather[start + timedelta(hours=2)][2:] == (None, None)
 
 
 def test_parse_empty_payload() -> None:

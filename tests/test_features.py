@@ -1,5 +1,6 @@
 """Tests of the 0.2 features: large consumers, holidays, limits, repairs, storage."""
 
+from collections.abc import Callable
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -118,9 +119,12 @@ async def test_workday_sensor_marks_holidays(
 
 
 async def test_pv_limit_caps_forecast(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cap_pv: Callable[[float], None],
 ) -> None:
     freezer.move_to(NOW)
+    cap_pv(2500)
     entry = await _setup(hass, {CONF_PV_ENTITY: PV_ENTITY, CONF_PV_LIMIT: 2500})
     data = entry.runtime_data.data
     assert max(data.hourly["pv"].values()) == pytest.approx(2500)
@@ -128,9 +132,12 @@ async def test_pv_limit_caps_forecast(
 
 
 async def test_changed_options_trigger_retraining(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cap_pv: Callable[[float], None],
 ) -> None:
     freezer.move_to(NOW)
+    cap_pv(2500)
     entry = await _setup(hass, {CONF_PV_ENTITY: PV_ENTITY})
     first = entry.runtime_data.data.trained_at
 
@@ -224,10 +231,13 @@ async def test_storage_migration_from_0_1(
 
 
 async def test_pv_limit_entity(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cap_pv: Callable[[float], None],
 ) -> None:
     """The entity's current value caps the forecast; kW is converted to W."""
     freezer.move_to(NOW)
+    cap_pv(4000)
     hass.states.async_set("number.feed_in_limit", "1.5", {"unit_of_measurement": "kW"})
     entry = await _setup(
         hass,

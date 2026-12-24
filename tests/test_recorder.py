@@ -10,6 +10,11 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 )
 
 from custom_components.ai_energy_forecast_engine.const import (
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CHARGE_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENTITY,
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_CONSUMPTION_ENTITY,
     CONF_PV_ENTITY,
     CONF_PV_LIMIT_ENTITY,
     CONF_WEATHER_ENTITY,
@@ -96,17 +101,17 @@ async def test_weather_history_from_recorder(
     weather = await coordinator._async_weather_history(
         START, START + timedelta(hours=4)
     )
-    assert weather[START] == (pytest.approx(0.1), pytest.approx(20.0))
-    assert weather[START + timedelta(hours=1)] == (
+    assert weather[START][:2] == (pytest.approx(0.1), pytest.approx(20.0))
+    assert weather[START + timedelta(hours=1)][:2] == (
         pytest.approx(0.1),
         pytest.approx(20.0),
     )
     # The change at 02:10 counts for the hour 02:00 (middle of the hour).
-    assert weather[START + timedelta(hours=2)] == (
+    assert weather[START + timedelta(hours=2)][:2] == (
         pytest.approx(0.8),
         pytest.approx(15.0),
     )
-    assert weather[START + timedelta(hours=3)] == (
+    assert weather[START + timedelta(hours=3)][:2] == (
         pytest.approx(0.8),
         pytest.approx(15.0),
     )
@@ -148,3 +153,57 @@ async def test_power_history_from_statistics_and_states(
     assert history[START + timedelta(hours=1)] == pytest.approx(2500)
     assert history[START + timedelta(hours=2)] == pytest.approx(1200)
     assert history[START + timedelta(hours=3)] == pytest.approx(1200)
+
+
+async def test_battery_is_learned_from_statistics(hass: HomeAssistant) -> None:
+    """Capacity and efficiency come from the recorded state of charge."""
+    soc_rows, charge_rows, discharge_rows = [], [], []
+    soc, charged, discharged = 20.0, 0.0, 0.0
+    for i in range(12 * 24):
+        change = 10.0 if i % 24 < 6 else (-10.0 if 12 <= i % 24 < 18 else 0.0)
+        start = START + timedelta(hours=i)
+        mean = soc + change / 2
+        soc_rows.append({"start": start, "mean": mean, "min": mean, "max": mean})
+        soc += change
+        charged += max(0.0, change) * 0.04
+        discharged += max(0.0, -change) * 0.034
+        charge_rows.append({"start": start, "state": charged, "sum": charged})
+        discharge_rows.append({"start": start, "state": discharged, "sum": discharged})
+    for entity_id, rows, unit in (
+        ("sensor.soc", soc_rows, "%"),
+        ("sensor.charge", charge_rows, "kWh"),
+        ("sensor.discharge", discharge_rows, "kWh"),
+    ):
+        is_soc = unit == "%"
+        async_import_statistics(
+            hass,
+            {
+                "mean_type": StatisticMeanType.ARITHMETIC
+                if is_soc
+                else StatisticMeanType.NONE,
+                "has_sum": not is_soc,
+                "name": None,
+                "source": "recorder",
+                "statistic_id": entity_id,
+                "unit_class": "unitless" if is_soc else "energy",
+                "unit_of_measurement": unit,
+            },
+            rows,
+        )
+    await async_wait_recording_done(hass)
+
+    data = {
+        CONF_PV_ENTITY: PV_ENTITY,
+        CONF_CONSUMPTION_ENTITY: "sensor.house",
+        CONF_BATTERY_SOC_ENTITY: "sensor.soc",
+        CONF_BATTERY_CAPACITY: 4,
+    }
+    end = START + timedelta(days=12)
+    assert await _coordinator(hass, data)._async_learn_battery(START, end) is None
+    data |= {
+        CONF_BATTERY_CHARGE_ENTITY: "sensor.charge",
+        CONF_BATTERY_DISCHARGE_ENTITY: "sensor.discharge",
+    }
+    learned = await _coordinator(hass, data)._async_learn_battery(START, end)
+    assert learned["capacity_wh"] == pytest.approx(3688, rel=0.02)
+    assert learned["efficiency"] == pytest.approx(0.85, abs=0.02)

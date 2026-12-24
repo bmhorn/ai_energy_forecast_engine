@@ -22,7 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .battery import BatteryForecast
-from .const import BATTERY_REFRESH_INTERVAL, DOMAIN
+from .const import BATTERY_REFRESH_INTERVAL, DOMAIN, TARGET_PV
 from .coordinator import (
     ONE_HOUR,
     ForecastConfigEntry,
@@ -79,6 +79,8 @@ def _hourly(data: ForecastData, target: str, now: datetime, offset: int) -> dict
     }
     if offset == 0:
         attributes[ATTR_ACTUAL] = _series(data.actual.get(target, {}), start, end)
+        if target == TARGET_PV:
+            attributes["intraday_factor"] = data.intraday_factor
     attributes["model"] = data.models.get(target)
     return attributes
 
@@ -91,6 +93,22 @@ def _accuracy(data: ForecastData, target: str, now: datetime) -> float | None:
 def _accuracy_percent(data: ForecastData, target: str, now: datetime) -> float | None:
     accuracy = data.accuracy.get(target)
     return None if accuracy is None else accuracy.get("wape_percent")
+
+
+def _deviation(data: ForecastData, target: str, now: datetime) -> float | None:
+    if (accuracy := data.accuracy.get(target)) is None:
+        return None
+    # Days evaluated by older versions lack the value until they expire.
+    return accuracy.get("deviation_percent")
+
+
+def _skill(data: ForecastData, target: str, now: datetime) -> float | None:
+    skill = data.skill.get(target)
+    return None if skill is None else skill["percent"]
+
+
+def _skill_attributes(data: ForecastData, target: str, now: datetime) -> dict[str, Any]:
+    return {"days": (data.skill.get(target) or {}).get("days", 0)}
 
 
 def _accuracy_attributes(
@@ -144,6 +162,23 @@ SENSORS: tuple[ForecastSensorDescription, ...] = (
     ForecastSensorDescription(
         key="error_yesterday_percent",
         value_fn=_accuracy_percent,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=0,
+    ),
+    ForecastSensorDescription(
+        key="deviation_yesterday",
+        value_fn=_deviation,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=0,
+    ),
+    ForecastSensorDescription(
+        key="skill",
+        value_fn=_skill,
+        attributes_fn=_skill_attributes,
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,

@@ -43,30 +43,38 @@
               "battery_min_soc_entity": "Minimum state of charge",
               "battery_max_soc_entity": "Maximum state of charge",
               "battery_power_w": "Maximum charge/discharge power",
-              "battery_efficiency": "Efficiency"
+              "battery_efficiency": "Efficiency",
+              "ac_limit_w": "AC output power (fixed)",
+              "ac_limit_entity": "AC output power (entity)",
+              "battery_release_entity": "Discharge release",
+              "battery_release_soc": "Discharge release from state of charge"
             },
             "data_description": {
               "battery_soc_entity": "Sensor with the current state of charge in %.",
               "battery_capacity_entity": "Entity with the usable total capacity (Wh or kWh; without a unit kWh is assumed). While it has no valid value, the fixed capacity applies.",
-              "battery_capacity_kwh": "Usable total capacity of the battery, if no entity provides it.",
+              "battery_capacity_kwh": "Usable total capacity of the battery, if no entity provides it. Starting value until enough has been measured: with sensors for battery charge and discharge (grid balance section), the integration learns the real capacity.",
               "battery_min_soc_entity": "Optional: entity with the minimum state of charge (discharge limit/reserve) in %. Defaults to 0 %.",
               "battery_max_soc_entity": "Optional: entity with the maximum state of charge (charge limit) in %. Defaults to 100 %.",
               "battery_power_w": "Optional: highest charge or discharge power of the battery. Unlimited if empty.",
-              "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %)."
+              "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %). Starting value until it is learned from measurements.",
+              "ac_limit_w": "Optional, for hybrid inverters: highest power that PV and battery together deliver to the house. PV power beyond it still charges the battery. If an entity is set as well, this value is the fallback.",
+              "ac_limit_entity": "Optional: entity with the current AC output power limit (W or kW; without a unit, W is assumed).",
+              "battery_release_entity": "Optional, for controllers with a discharge cycle: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
+              "battery_release_soc": "State of charge in % from which the controller releases the discharge. Only together with the discharge release entity."
             }
           },
           "advanced": {
             "name": "Advanced",
             "description": "Optional settings for more accurate forecasts.",
             "data": {
-              "pv_limit_w": "PV power limit (fixed)",
+              "pv_limit_w": "PV power (starting value)",
               "pv_limit_entity": "PV power limit (entity)",
               "excluded_entities": "Large consumers",
               "workday_entity": "Workday sensor"
             },
             "data_description": {
-              "pv_limit_w": "Fixed maximum power of the PV system (inverter or feed-in limit). Hours at this limit are not used for learning, and the forecast is capped at it. If an entity is set as well, this value is the fallback.",
-              "pv_limit_entity": "Entity holding the currently valid power limit, for example a dynamic feed-in limit (sensor, number or input_number in W or kW; without a unit, W is assumed). For learning, the limit of each hour is read from the history; the forecast uses the current value. Without a valid value, the fixed limit applies.",
+              "pv_limit_w": "Maximum power of the PV system in W. If measurements regularly exceed it, the integration replaces it with the measured peak. Otherwise it acts as a limit: hours at the limit are not used for learning, and the forecast is capped at it.",
+              "pv_limit_entity": "Entity holding a limit that throttles the PV production itself, for example a dynamic feed-in limit without a battery (sensor, number or input_number in W or kW; without a unit, W is assumed). The AC output power of a hybrid inverter belongs in the battery forecast section instead. For learning, the limit of each hour is read from the history; the forecast uses the current value.",
               "excluded_entities": "Energy sensors of consumers such as a wallbox or heat pump. They are subtracted from the consumption; the consumption forecast then covers the rest of the household.",
               "workday_entity": "Sensor of the Workday integration. Holidays are then treated like weekends."
             }
@@ -93,7 +101,10 @@
       "battery_soc_invalid": "The state-of-charge sensor was not found or does not report a value in %.",
       "battery_without_capacity": "Please enter the battery capacity, as an entity or as a fixed value.",
       "battery_capacity_invalid": "The capacity entity was not found or does not report an energy (Wh or kWh).",
-      "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %."
+      "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %.",
+      "ac_limit_invalid": "The entity for the AC output power was not found or does not report a power (for example W or kW).",
+      "battery_release_incomplete": "The discharge release needs both the entity and the state of charge.",
+      "battery_release_invalid": "The entity for the discharge release was not found."
     }
   },
   "options": {
@@ -139,30 +150,38 @@
               "battery_min_soc_entity": "Minimum state of charge",
               "battery_max_soc_entity": "Maximum state of charge",
               "battery_power_w": "Maximum charge/discharge power",
-              "battery_efficiency": "Efficiency"
+              "battery_efficiency": "Efficiency",
+              "ac_limit_w": "AC output power (fixed)",
+              "ac_limit_entity": "AC output power (entity)",
+              "battery_release_entity": "Discharge release",
+              "battery_release_soc": "Discharge release from state of charge"
             },
             "data_description": {
               "battery_soc_entity": "Sensor with the current state of charge in %.",
               "battery_capacity_entity": "Entity with the usable total capacity (Wh or kWh; without a unit kWh is assumed). While it has no valid value, the fixed capacity applies.",
-              "battery_capacity_kwh": "Usable total capacity of the battery, if no entity provides it.",
+              "battery_capacity_kwh": "Usable total capacity of the battery, if no entity provides it. Starting value until enough has been measured: with sensors for battery charge and discharge (grid balance section), the integration learns the real capacity.",
               "battery_min_soc_entity": "Optional: entity with the minimum state of charge (discharge limit/reserve) in %. Defaults to 0 %.",
               "battery_max_soc_entity": "Optional: entity with the maximum state of charge (charge limit) in %. Defaults to 100 %.",
               "battery_power_w": "Optional: highest charge or discharge power of the battery. Unlimited if empty.",
-              "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %)."
+              "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %). Starting value until it is learned from measurements.",
+              "ac_limit_w": "Optional, for hybrid inverters: highest power that PV and battery together deliver to the house. PV power beyond it still charges the battery. If an entity is set as well, this value is the fallback.",
+              "ac_limit_entity": "Optional: entity with the current AC output power limit (W or kW; without a unit, W is assumed).",
+              "battery_release_entity": "Optional, for controllers with a discharge cycle: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
+              "battery_release_soc": "State of charge in % from which the controller releases the discharge. Only together with the discharge release entity."
             }
           },
           "advanced": {
             "name": "Advanced",
             "description": "Optional settings for more accurate forecasts.",
             "data": {
-              "pv_limit_w": "PV power limit (fixed)",
+              "pv_limit_w": "PV power (starting value)",
               "pv_limit_entity": "PV power limit (entity)",
               "excluded_entities": "Large consumers",
               "workday_entity": "Workday sensor"
             },
             "data_description": {
-              "pv_limit_w": "Fixed maximum power of the PV system (inverter or feed-in limit). Hours at this limit are not used for learning, and the forecast is capped at it. If an entity is set as well, this value is the fallback.",
-              "pv_limit_entity": "Entity holding the currently valid power limit, for example a dynamic feed-in limit (sensor, number or input_number in W or kW; without a unit, W is assumed). For learning, the limit of each hour is read from the history; the forecast uses the current value. Without a valid value, the fixed limit applies.",
+              "pv_limit_w": "Maximum power of the PV system in W. If measurements regularly exceed it, the integration replaces it with the measured peak. Otherwise it acts as a limit: hours at the limit are not used for learning, and the forecast is capped at it.",
+              "pv_limit_entity": "Entity holding a limit that throttles the PV production itself, for example a dynamic feed-in limit without a battery (sensor, number or input_number in W or kW; without a unit, W is assumed). The AC output power of a hybrid inverter belongs in the battery forecast section instead. For learning, the limit of each hour is read from the history; the forecast uses the current value.",
               "excluded_entities": "Energy sensors of consumers such as a wallbox or heat pump. They are subtracted from the consumption; the consumption forecast then covers the rest of the household.",
               "workday_entity": "Sensor of the Workday integration. Holidays are then treated like weekends."
             }
@@ -189,7 +208,10 @@
       "battery_soc_invalid": "The state-of-charge sensor was not found or does not report a value in %.",
       "battery_without_capacity": "Please enter the battery capacity, as an entity or as a fixed value.",
       "battery_capacity_invalid": "The capacity entity was not found or does not report an energy (Wh or kWh).",
-      "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %."
+      "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %.",
+      "ac_limit_invalid": "The entity for the AC output power was not found or does not report a power (for example W or kW).",
+      "battery_release_incomplete": "The discharge release needs both the entity and the state of charge.",
+      "battery_release_invalid": "The entity for the discharge release was not found."
     }
   },
   "entity": {
@@ -253,6 +275,18 @@
       },
       "battery_grid_export_tomorrow": {
         "name": "Grid export forecast tomorrow"
+      },
+      "pv_deviation_yesterday": {
+        "name": "PV daily total deviation yesterday"
+      },
+      "consumption_deviation_yesterday": {
+        "name": "Consumption daily total deviation yesterday"
+      },
+      "pv_skill": {
+        "name": "PV advantage over baseline"
+      },
+      "consumption_skill": {
+        "name": "Consumption advantage over baseline"
       }
     }
   },
@@ -266,6 +300,10 @@
     "no_history": {
       "title": "{title}: no history for {entity_id}",
       "description": "The long-term statistics of the last 60 days contain no values for **{entity_id}**, so no forecast can be made.\n\nCheck that the sensor has the state class `total` or `total_increasing` and that the recorder records it. Statistics are compiled hourly; once fixed, this notice disappears at the next training (within an hour)."
+    },
+    "pv_limit_exceeded": {
+      "title": "{title}: {entity_id} does not limit the PV power",
+      "description": "The measured PV power regularly exceeds the configured limit **{entity_id}** (peak about {peak} W). It is probably the AC output power of a hybrid inverter, while the surplus charges the battery directly.\n\nThe forecast now ignores the limit. Remove it under **Configure** in the *Advanced* section and, if needed, enter it under *Battery forecast* as AC output power."
     }
   }
 }
