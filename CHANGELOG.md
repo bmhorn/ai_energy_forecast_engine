@@ -10,6 +10,16 @@ GitHub, which HACS shows in Home Assistant.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
+### Changed
+
+- Improve the PV model choice, today's total and the battery simulation
+  - The radiation model for PV is used right away if it would have been better over the last weeks. From 14 evaluated days on, the real forecasts decide
+  - The forecast for today now consists of the measured energy of the finished hours and the forecast for the rest of the day
+  - The battery simulation learns the loss at rest and how much PV energy the house really uses directly; the rest charges the battery
+  - Models are retrained once after the update
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
@@ -93,7 +103,8 @@ GitHub, which HACS shows in Home Assistant.
   - Storage version 1.2 with migration from 1.1.
   - Tests against the real recorder, coverage gate (90 %) in CI.
 
-[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.4.0...v0.5.0
