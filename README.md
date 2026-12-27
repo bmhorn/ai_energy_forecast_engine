@@ -232,6 +232,17 @@ Baseline, `ridge` für die Regression, `radiation` für das Strahlungsmodell
 `intraday_factor`, mit welchem Faktor der Rest des Tages anhand der heutigen
 Messwerte korrigiert wurde.
 
+*PV Prognose heute* und *PV Prognose morgen* zeigen zusätzlich, wie unsicher
+die Prognose ist: `low_kwh` und `high_kwh` geben die Spanne für den ganzen Tag
+an, `low_wh` und `high_wh` in `forecast` die für jede Stunde. Etwa 3 von 4
+Tagen liegen darin, die übrigen darüber oder darunter. Die Spanne
+stammt aus den Fehlern des aktiven Modells in den letzten vier Wochen. Sie
+braucht Strahlungsdaten von Open-Meteo und etwa vier Wochen Messwerte, vorher
+fehlen die Attribute. Die Stundenspannen ergeben zusammengezählt nicht die
+Tagesspanne, weil sich die Fehler einzelner Stunden teilweise ausgleichen.
+Für heute steht der bereits gemessene Teil fest, daher wird die Spanne im
+Lauf des Tages kleiner.
+
 *Prognosefehler gestern* liefert im Attribut `history` die Auswertung der
 Vortagesprognosen der letzten 31 Tage, ältester Tag zuerst. Auch dieses
 Attribut wird nicht in der Datenbank gespeichert. Tage ohne vollständige
@@ -299,7 +310,9 @@ Die Karte zeigt:
   Verbrauch zusammen steht jede Größe in einer eigenen Zeile.
 - **Stundenwerte:** die Prognose als Linie, die gemessenen Stunden von heute
   als halbtransparente Balken. PV ist orange, Verbrauch blau. So ist auf
-  einen Blick zu sehen, wann die PV-Anlage den Verbrauch deckt. Beim
+  einen Blick zu sehen, wann die PV-Anlage den Verbrauch deckt. Die helle
+  Fläche zeigt die wahrscheinliche Spanne der PV-Prognose; für den ganzen
+  Tag steht sie unter den Kennzahlen für heute und morgen. Beim
   Darüberfahren erscheinen die genauen Werte.
 - **Akku** (optional): erwarteter Akkustand nach der nächsten Stunde und
   um Mitternacht, wann der Akku voll bzw. leer ist und, wenn morgen

@@ -87,11 +87,38 @@ def _series(hourly: dict[datetime, float], start: datetime, end: datetime) -> li
     ]
 
 
+def _add_range(
+    attributes: dict[str, Any], data: ForecastData, start: datetime, end: datetime
+) -> None:
+    """Add the range of the day and of its hours to a PV forecast."""
+    if (learned := data.pv_range) is None:
+        return
+    limit = data.pv_limit_wh
+    hourly = {
+        hour: value
+        for hour, value in sorted(data.hourly.get(TARGET_PV, {}).items())
+        if start <= hour < end
+    }
+    for entry, value in zip(attributes[ATTR_FORECAST], hourly.values(), strict=True):
+        low, high = learned.of_hour(value, limit)
+        entry["low_wh"], entry["high_wh"] = round(low, 1), round(high, 1)
+    # What has been measured is certain; only the rest of the day can vary.
+    actual = data.actual.get(TARGET_PV, {})
+    measured = sum(actual[hour] for hour in hourly if hour in actual)
+    low, high = learned.of_total(
+        [value for hour, value in hourly.items() if hour not in actual], limit
+    )
+    attributes["low_kwh"] = _kwh(measured + low)
+    attributes["high_kwh"] = _kwh(measured + high)
+
+
 def _hourly(data: ForecastData, target: str, now: datetime, offset: int) -> dict:
     start, end = local_day_bounds(dt_util.as_local(now).date() + timedelta(offset))
     attributes: dict[str, Any] = {
         ATTR_FORECAST: _series(data.hourly.get(target, {}), start, end)
     }
+    if target == TARGET_PV:
+        _add_range(attributes, data, start, end)
     if offset == 0:
         attributes[ATTR_ACTUAL] = _series(data.actual.get(target, {}), start, end)
         if target == TARGET_PV:

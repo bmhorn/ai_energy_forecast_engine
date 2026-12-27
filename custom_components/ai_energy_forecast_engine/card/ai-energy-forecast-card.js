@@ -42,6 +42,9 @@ const TEXTS = {
     forecast: "Prognose",
     measured: "Gemessen",
     legend_marks: "Linie: Prognose · Balken: gemessen",
+    range: "Spanne",
+    legend_range: "Fläche: wahrscheinliche Spanne (PV)",
+    range_hint: "Etwa 3 von 4 Tagen liegen in dieser Spanne",
     now: "Jetzt",
     hourly: "Stundenwerte",
     accuracy: "Genauigkeit der Vortagesprognose",
@@ -104,6 +107,9 @@ const TEXTS = {
     forecast: "Forecast",
     measured: "Measured",
     legend_marks: "Line: forecast · bars: measured",
+    range: "Range",
+    legend_range: "Area: likely range (PV)",
+    range_hint: "About 3 of 4 days lie within this range",
     now: "Now",
     hourly: "Hourly values",
     accuracy: "Accuracy of the day-ahead forecast",
@@ -427,6 +433,13 @@ class AiEnergyForecastCard extends HTMLElement {
     return `${this._format(kwh, kwh >= 100 ? 0 : kwh >= 10 ? 1 : 2)} kWh`;
   }
 
+  /** Likely range of a day, empty while the integration has not learned one. */
+  _range(state) {
+    const { low_kwh: low, high_kwh: high } = state?.attributes || {};
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return "";
+    return `${this._format(low, 1)}–${this._format(high, 1)} kWh`;
+  }
+
   _percent(value) {
     return value === null || value === undefined ? "–" : `${this._format(value, 0)} %`;
   }
@@ -549,7 +562,7 @@ class AiEnergyForecastCard extends HTMLElement {
     const columns = [];
     if (this._showToday) {
       columns.push(
-        { label: t.today, cell: (s) => [this._kwh(numeric(s.today.state))] },
+        { label: t.today, cell: (s) => [this._kwh(numeric(s.today.state)), this._range(s.today)] },
         {
           label: t.so_far,
           cell: (s) => {
@@ -567,12 +580,16 @@ class AiEnergyForecastCard extends HTMLElement {
       );
     }
     if (this._showTomorrow) {
-      columns.push({ label: t.tomorrow, cell: (s) => [this._kwh(numeric(s.tomorrow?.state))] });
+      columns.push({
+        label: t.tomorrow,
+        cell: (s) => [this._kwh(numeric(s.tomorrow?.state)), this._range(s.tomorrow)],
+      });
     }
 
     const legend = series
       .map((s) => `<span><i class="dot ${s.target}"></i>${escapeHtml(t[s.target])}</span>`)
       .join("");
+    const hasRange = series.some((s) => this._forecastOf(s).some((h) => h.high_wh !== undefined));
     const trainedAt = series.map((s) => s.error?.attributes?.trained_at).find(Boolean);
     const trained = trainedAt
       ? fill(t.trained, {
@@ -593,6 +610,7 @@ class AiEnergyForecastCard extends HTMLElement {
         <div class="legend">
           ${series.length > 1 ? legend : ""}
           <span>${escapeHtml(this._showToday ? t.legend_marks : t.forecast)}</span>
+          ${hasRange ? `<span title="${escapeHtml(t.range_hint)}">${escapeHtml(t.legend_range)}</span>` : ""}
         </div>
       </div>
       <div class="chart hourly"></div>
@@ -753,13 +771,22 @@ class AiEnergyForecastCard extends HTMLElement {
     const lookup = series.map((s) => ({
       target: s.target,
       forecast: new Map(forecastOf(s).map((h) => [h.start, h.energy_wh])),
+      range: new Map(
+        forecastOf(s)
+          .filter((h) => h.high_wh !== undefined)
+          .map((h) => [h.start, [h.low_wh, h.high_wh]]),
+      ),
       actual: new Map(
         (this._showToday ? s.today.attributes.actual || [] : []).map((h) => [h.start, h.energy_wh]),
       ),
     }));
     const max = Math.max(
       1,
-      ...lookup.flatMap((l) => [...l.forecast.values(), ...l.actual.values()]),
+      ...lookup.flatMap((l) => [
+        ...l.forecast.values(),
+        ...l.actual.values(),
+        ...[...l.range.values()].map(([, high]) => high),
+      ]),
     );
     const kwh = max >= 1000;
     const scale = kwh ? 1000 : 1;
@@ -770,6 +797,16 @@ class AiEnergyForecastCard extends HTMLElement {
       ariaLabel: `${t.forecast} / ${t.measured}`,
     });
     const { root, x, y, slotW } = frame;
+
+    // The likely range as an area behind everything else.
+    for (const l of lookup) {
+      const shown = hours.map((start, i) => [i, l.range.get(start)]).filter(([, range]) => range);
+      if (!shown.length) continue;
+      const edge = (side) => shown.map(([i, range]) => `${x(i) + slotW / 2},${y(range[side] / scale)}`);
+      root.append(
+        svg("polygon", { class: `range ${l.target}`, points: [...edge(1), ...edge(0).reverse()].join(" ") }),
+      );
+    }
 
     // Measured energy as translucent bars, the forecasts as lines on top.
     const withActual = lookup.filter((l) => l.actual.size);
@@ -803,9 +840,16 @@ class AiEnergyForecastCard extends HTMLElement {
           const name = lookup.length > 1 ? `${t[l.target]} ` : "";
           const forecast = l.forecast.get(start);
           const measured = l.actual.get(start);
+          const range = l.range.get(start);
           return `
             <div><i class="dot ${l.target}"></i>${escapeHtml(name + t.forecast)}
               <b>${this._energy(forecast)}</b></div>
+            ${
+              range && range[1] > 0
+                ? `<div class="indent">${escapeHtml(t.range)}
+                    <b>${this._energy(range[0])} – ${this._energy(range[1])}</b></div>`
+                : ""
+            }
             ${
               measured === undefined
                 ? ""
@@ -1050,6 +1094,8 @@ const STYLES = `
   .bar.consumption { fill: var(--aef-consumption); }
   .bar.battery { fill: var(--aef-battery); }
   .bar.measured { opacity: 0.45; }
+  .range { opacity: 0.16; }
+  .range.pv { fill: var(--aef-pv); }
   .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .line.pv { stroke: var(--aef-pv); }
   .line.consumption { stroke: var(--aef-consumption); }

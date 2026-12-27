@@ -192,6 +192,30 @@ async def test_radiation_model_takes_over_after_proving_itself(
         await coordinator.async_refresh()
         assert coordinator.data.models["pv"] == expected, (days, radiation_mae)
 
+    # The forecast comes with the learned range of the active model.
+    metrics = coordinator.stored["metrics"]["pv"]
+    assert set(metrics["ranges"]) == {"radiation", "standard"}
+    metrics["ranges"]["radiation"] = {"day": [0.5, 2], "hour": [0.4, 3], "peak": 5000}
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    for key in ("today", "tomorrow"):
+        state = hass.states.get(
+            registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_pv_{key}")
+        )
+        attributes = state.attributes
+        assert attributes["low_kwh"] < float(state.state) < attributes["high_kwh"]
+        assert all(
+            h["low_wh"] <= h["energy_wh"] <= h["high_wh"]
+            for h in attributes["forecast"]
+        )
+        measured = sum(h["energy_wh"] for h in attributes.get("actual", [])) / 1000
+        assert attributes["low_kwh"] > measured
+    metrics["ranges"].clear()
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert "low_kwh" not in hass.states.get(state.entity_id).attributes
+
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert diagnostics["radiation_comparison"] == {
         "days": 14,

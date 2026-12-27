@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC as _UTC, datetime, timedelta, tzinfo
+from datetime import UTC as _UTC, date, datetime, timedelta, tzinfo
 import math
 from typing import Any, Literal
 
@@ -65,6 +65,15 @@ EXCEEDED_MIN_SHARE = 0.25
 RADIATION_HALF_LIFE_DAYS = 14
 # Weight of the forecast against today's measurements, as share of the peak.
 INTRADAY_PRIOR_SHARE = 0.2
+# The range of the PV forecast leaves out this share of the past days (and
+# hours) at each end. About 3 of 4 real forecasts lie inside, not 8 of 10: the
+# past is known with corrected weather, so its errors are a little smaller.
+RANGE_TAIL = 0.1
+# Added to forecast and measurement before they are compared, as share of the
+# peak: a few Wh more or less on a dark day say little about other days.
+RANGE_DAY_OFFSET = 0.2
+RANGE_HOUR_OFFSET = 0.03
+MIN_RANGE_DAYS = 14
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,6 +373,94 @@ def intraday_factor(
     return (sum(actual) + prior) / (sum(predicted) + prior)
 
 
+def quantile(values: Sequence[float], share: float) -> float:
+    """Return the value below which ``share`` of the distribution lies."""
+    ordered = sorted(values)
+    position = min(max(share * (len(ordered) + 1) - 1, 0), len(ordered) - 1)
+    index = int(position)
+    following = ordered[min(index + 1, len(ordered) - 1)]
+    return ordered[index] + (following - ordered[index]) * (position - index)
+
+
+def _range_factors(
+    pairs: Sequence[tuple[float, float]], offset: float
+) -> tuple[float, float]:
+    """Return how far measurements fell below and rose above the forecast.
+
+    The range always includes the forecast itself.
+    """
+    ratios = [(actual + offset) / (forecast + offset) for forecast, actual in pairs]
+    return (
+        min(1.0, quantile(ratios, RANGE_TAIL)),
+        max(1.0, quantile(ratios, 1 - RANGE_TAIL)),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ForecastRange:
+    """Range around a PV forecast, learned from the errors of past forecasts.
+
+    Whole days have their own factors: the errors of single hours partly
+    cancel each other out, so the ranges of the hours must not be added up.
+    """
+
+    day: tuple[float, float]
+    hour: tuple[float, float]
+    peak: float
+
+    @classmethod
+    def learn(
+        cls, days: Sequence[Sequence[tuple[float, float]]], peak: float | None
+    ) -> ForecastRange | None:
+        """Learn from (forecast, measured) pairs of the hours of whole days."""
+        hours = [pair for day in days for pair in day if pair[0] > 0]
+        if not peak or len(days) < MIN_RANGE_DAYS or not hours:
+            return None
+        totals = [(sum(p for p, _ in day), sum(a for _, a in day)) for day in days]
+        return cls(
+            _range_factors(totals, RANGE_DAY_OFFSET * peak),
+            _range_factors(hours, RANGE_HOUR_OFFSET * peak),
+            peak,
+        )
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ForecastRange:
+        """Restore a stored range."""
+        return cls(tuple(data["day"]), tuple(data["hour"]), data["peak"])
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable representation."""
+        return {
+            "day": [round(factor, 3) for factor in self.day],
+            "hour": [round(factor, 3) for factor in self.hour],
+            "peak": round(self.peak),
+        }
+
+    def of_hour(self, value: float, limit: float | None = None) -> tuple[float, float]:
+        """Return the range of one hour's energy in Wh."""
+        if value <= 0:
+            return 0.0, 0.0
+        low, high = _scale(value, self.hour, RANGE_HOUR_OFFSET * self.peak)
+        return low, high if limit is None else max(value, min(high, limit))
+
+    def of_total(
+        self, values: Sequence[float], limit: float | None = None
+    ) -> tuple[float, float]:
+        """Return the range of the energy of several hours of one day in Wh."""
+        low, high = _scale(sum(values), self.day, RANGE_DAY_OFFSET * self.peak)
+        # Late in the day, the offset would promise more than the hours allow.
+        return low, min(high, sum(self.of_hour(value, limit)[1] for value in values))
+
+
+def _scale(
+    value: float, factors: tuple[float, float], offset: float
+) -> tuple[float, float]:
+    return (
+        max(0.0, (value + offset) * factors[0] - offset),
+        (value + offset) * factors[1] - offset,
+    )
+
+
 def predict(
     model: Mapping[str, Any],
     hours: Sequence[HourInput],
@@ -545,11 +642,15 @@ def _backtest_radiation(
     """Compare the radiation model with the standard one on the last weeks.
 
     Each week is predicted by models that only know the time before it. Hours
-    without known radiation are left out for both models.
+    without known radiation are left out for both models. The errors of the
+    single days also show how far the forecasts can be off.
     """
     known = [index for index, hour in enumerate(hours) if has_radiation(hour)]
     end = hours[-1].start
     errors = {"radiation": 0.0, standard: 0.0}
+    days: dict[str, dict[date, list[tuple[float, float]]]] = {
+        kind: defaultdict(list) for kind in errors
+    }
     compared = weeks = 0
     for week in range(BACKTEST_WEEKS):
         week_end = end - timedelta(days=7 * week)
@@ -576,11 +677,26 @@ def _backtest_radiation(
             errors[kind] += sum(
                 abs(p - values[i]) for p, i in zip(predicted, test, strict=True)
             )
+            for p, i in zip(predicted, test, strict=True):
+                day = hours[i].start.astimezone(location.time_zone).date()
+                days[kind][day].append((p, values[i]))
         compared += len(test)
         weeks += 1
     if weeks < MIN_BACKTEST_WEEKS:
         return {}
+    peak = learned_peak(values)
+    ranges = {
+        "radiation" if kind == "radiation" else "standard": learned.as_dict()
+        for kind, by_day in days.items()
+        # Days with a change to or from summer time have 23 hours or more.
+        if (
+            learned := ForecastRange.learn(
+                [pairs for pairs in by_day.values() if len(pairs) >= 23], peak
+            )
+        )
+    }
     return {
+        "ranges": ranges,
         "backtest_weeks": weeks,
         "backtest_mae_standard_wh": _round(errors[standard] / compared),
         "backtest_mae_radiation_wh": _round(errors["radiation"] / compared),

@@ -96,6 +96,7 @@ from .const import (
     WEATHER_LOG_DAYS,
 )
 from .model import (
+    ForecastRange,
     HourInput,
     Location,
     clear_sky_index,
@@ -141,6 +142,9 @@ class ForecastData:
     skill: dict[str, dict[str, Any] | None] = field(default_factory=dict)
     # Correction of today's remaining PV forecast by today's measurements.
     intraday_factor: float | None = None
+    # How far the PV forecast can be off, None until enough days are known.
+    pv_range: ForecastRange | None = None
+    pv_limit_wh: float | None = None
     hourly: dict[str, dict[datetime, float]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -694,6 +698,8 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             actual=actual,
             skill=skill,
             intraday_factor=factor,
+            pv_range=self._pv_range(kinds.get(TARGET_PV)),
+            pv_limit_wh=self.current_pv_limit_wh(),
             trained_at=dt_util.parse_datetime(trained_at) if trained_at else None,
             weather_available=bool(forecast_weather),
             weather_source=self._weather_source if forecast_weather else None,
@@ -734,6 +740,14 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             forecasts[target] = list(variants[variant_key(target, selected)])
             kinds[target] = VARIANT_RADIATION if use_radiation else model["kind"]
         return forecasts, variants, kinds
+
+    def _pv_range(self, kind: str | None) -> ForecastRange | None:
+        """Return the learned range of the active PV model."""
+        ranges = (self.stored["metrics"].get(TARGET_PV) or {}).get("ranges") or {}
+        learned = ranges.get(
+            VARIANT_RADIATION if kind == VARIANT_RADIATION else VARIANT_STANDARD
+        )
+        return ForecastRange.from_dict(learned) if learned else None
 
     def radiation_comparison(self) -> tuple[int, float, float]:
         """Compare radiation and cloud model: days, and the error of each."""

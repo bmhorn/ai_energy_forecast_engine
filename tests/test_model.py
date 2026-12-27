@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.ai_energy_forecast_engine.model import (
     MIN_DAYS_FOR_ML,
+    ForecastRange,
     HourInput,
     Location,
     clear_sky_index,
@@ -212,6 +213,12 @@ def test_radiation_model_is_trained_as_candidate() -> None:
     assert set(result.candidates) == {"profile", "radiation"}
     metrics = result.metrics
     assert metrics["backtest_weeks"] == 2
+    assert set(metrics["ranges"]) <= {"radiation", "standard"}
+    longer = train("pv", *_radiation_data(45), BERLIN).metrics["ranges"]
+    assert set(longer) == {"radiation", "standard"}
+    # The worse model gets the wider range.
+    widths = {kind: r["day"][1] - r["day"][0] for kind, r in longer.items()}
+    assert widths["radiation"] < widths["standard"]
     assert (
         metrics["backtest_mae_radiation_wh"] < 0.5 * metrics["backtest_mae_standard_wh"]
     )
@@ -225,6 +232,41 @@ def test_radiation_model_is_trained_as_candidate() -> None:
     assert mean_absolute_error(predicted, pv) < 0.2 * mean_absolute_error(
         predict(result.model, hours, BERLIN), pv
     )
+
+
+def test_range_covers_most_days() -> None:
+    rng = random.Random(5)
+    # Ten hours a day; the whole day is brighter or darker than forecast.
+    days = [
+        [(300.0, 300.0 * factor * rng.uniform(0.7, 1.3)) for _ in range(10)]
+        for factor in (rng.uniform(0.2, 2) for _ in range(200))
+    ]
+    learned = ForecastRange.learn(days, 1000)
+    low, high = learned.of_total([300.0] * 10)
+    assert 0 < low < 3000 < high
+    inside = sum(low <= sum(a for _, a in day) <= high for day in days)
+    assert inside / len(days) == pytest.approx(0.8, abs=0.02)
+    low, high = learned.of_hour(300)
+    inside = sum(low <= a <= high for day in days for _, a in day)
+    assert inside / 2000 == pytest.approx(0.8, abs=0.02)
+    assert ForecastRange.from_dict(json.loads(json.dumps(learned.as_dict())))
+
+
+def test_range_limits() -> None:
+    learned = ForecastRange((0.5, 2.0), (0.5, 2.0), 1000)
+    assert learned.of_hour(0) == (0, 0)
+    assert learned.of_hour(300, limit=400) == (135, 400)
+    # A forecast above the limit still lies inside its range.
+    assert learned.of_hour(500, limit=400)[1] == 500
+    assert learned.of_total([0, 0]) == (0, 0)
+    assert learned.of_total([10])[1] == learned.of_hour(10)[1]
+    # Always contains the forecast, even if the past was always darker.
+    darker = ForecastRange.learn([[(100.0, 50.0)]] * 14, 1000)
+    assert darker.of_hour(100) == (pytest.approx(50, abs=1), pytest.approx(100))
+    # Too little to learn from.
+    assert ForecastRange.learn([[(100.0, 50.0)]] * 13, 1000) is None
+    assert ForecastRange.learn([[(100.0, 50.0)]] * 14, None) is None
+    assert ForecastRange.learn([[(0.0, 0.0)]] * 14, 1000) is None
 
 
 def test_radiation_model_needs_radiation() -> None:

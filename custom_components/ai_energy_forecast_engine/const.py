@@ -57,7 +57,7 @@ MIN_LEARNED_EFFICIENCY = 0.5
 # More than this is not a loss at rest but a wrong sensor (% per hour).
 MAX_LEARNED_IDLE_LOSS = 1.0
 # Raise to retrain stored models after an update that changes the training.
-TRAINING_VERSION = 3
+TRAINING_VERSION = 4
 
 STORAGE_VERSION = 1
 # 1.2: accuracy entries gained "wape_percent"; models record their config.
