@@ -10,6 +10,12 @@ GitHub, which HACS shows in Home Assistant.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-30
+
+### Fixed
+
+- Fix the discharge release after a restart
+
 ## [0.7.3] - 2026-12-30
 
 ### Changed
@@ -116,7 +122,8 @@ GitHub, which HACS shows in Home Assistant.
   - Storage version 1.2 with migration from 1.1.
   - Tests against the real recorder, coverage gate (90 %) in CI.
 
-[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.0...v0.7.1
