@@ -10,6 +10,7 @@
  *   target: pv            # pv, consumption or both
  *   period: both          # today, tomorrow or both
  *   battery: true         # optional, adds the battery forecast
+ *   battery_load: true    # optional, consumption forecast in the battery chart
  *   device_id: ...        # optional, only with several entries
  *   title: ...            # optional
  *   days: 30              # optional, days of the accuracy chart (7-31)
@@ -71,6 +72,7 @@ const TEXTS = {
     label_title: "Titel",
     label_days: "Tage im Genauigkeitsdiagramm",
     label_battery: "Akkuprognose anzeigen",
+    label_battery_load: "Verbrauchsprognose im Akku-Diagramm anzeigen",
     battery: "Akku",
     battery_next_hour: "Nächste Stunde",
     battery_midnight: "Mitternacht",
@@ -139,6 +141,7 @@ const TEXTS = {
     label_title: "Title",
     label_days: "Days in the accuracy chart",
     label_battery: "Show battery forecast",
+    label_battery_load: "Show consumption forecast in the battery chart",
     battery: "Battery",
     battery_next_hour: "Next hour",
     battery_midnight: "Midnight",
@@ -261,6 +264,7 @@ class AiEnergyForecastCard extends HTMLElement {
           ]),
         },
         { name: "battery", selector: { boolean: {} } },
+        { name: "battery_load", selector: { boolean: {} } },
         { name: "device_id", selector: { device: { integration: DOMAIN } } },
         { name: "title", selector: { text: {} } },
         { name: "days", selector: { number: { min: 7, max: 31, mode: "box" } } },
@@ -387,7 +391,17 @@ class AiEnergyForecastCard extends HTMLElement {
       empty: state("empty_at"),
       gridImport: state("grid_import_tomorrow"),
       gridExport: state("grid_export_tomorrow"),
+      ...this._batteryLoad(),
     };
+  }
+
+  /** Consumption sensors for the battery chart, if it shows them. */
+  _batteryLoad() {
+    if (!this._config.battery_load) return {};
+    const ids = this._entities("consumption");
+    const state = (id) => (numeric(this._hass.states[id]?.state) === null ? undefined : this._hass.states[id]);
+    const today = state(ids.today);
+    return today ? { loadToday: today, loadTomorrow: state(ids.tomorrow) } : {};
   }
 
   /** Hour starts of the shown days; all targets share the same hours. */
@@ -532,7 +546,7 @@ class AiEnergyForecastCard extends HTMLElement {
       </ha-card>`;
 
     if (series.length) {
-      this._drawHourly(t, series);
+      this._drawHourly(t, series, battery);
       this._drawBattery(t, series, battery);
       this._drawAccuracy(t, series);
     }
@@ -649,7 +663,12 @@ class AiEnergyForecastCard extends HTMLElement {
         <div class="section-title">${escapeHtml(t.battery)}</div>
         ${
           battery.found
-            ? `<div class="legend"><span>${escapeHtml(t.battery_legend)}</span>
+            ? `<div class="legend">${
+              battery.loadToday
+                ? `<span><i class="dot battery"></i>${escapeHtml(t.battery)}</span>
+                   <span><i class="dot consumption"></i>${escapeHtml(t.consumption)}</span>`
+                : ""
+            }<span>${escapeHtml(t.battery_legend)}</span>
                 ${hasRange ? `<span title="${escapeHtml(t.battery_range_hint)}">${escapeHtml(t.battery_legend_range)}</span>` : ""}</div>`
             : ""
         }
@@ -711,10 +730,10 @@ class AiEnergyForecastCard extends HTMLElement {
   }
 
   /** Common frame of both charts: SVG, y grid with labels. */
-  _frame(container, { slots, max, unit, ariaLabel }) {
+  _frame(container, { slots, max, unit, ariaLabel, right = 6 }) {
     const width = Math.max(container.clientWidth || this._width - 32, 240);
     const height = 182;
-    const pad = { left: 44, right: 6, top: 22, bottom: 22 };
+    const pad = { left: 44, right, top: 22, bottom: 22 };
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
     const { top, step } = niceScale(max);
@@ -792,7 +811,7 @@ class AiEnergyForecastCard extends HTMLElement {
     root.addEventListener("pointerleave", hide);
   }
 
-  _drawHourly(t, series) {
+  _drawHourly(t, series, battery) {
     const container = this.shadowRoot.querySelector(".chart.hourly");
     const forecastOf = (s) => this._forecastOf(s);
     const hours = this._hours(series);
@@ -824,6 +843,8 @@ class AiEnergyForecastCard extends HTMLElement {
       max: max / scale,
       unit: kwh ? "kWh" : "Wh",
       ariaLabel: `${t.forecast} / ${t.measured}`,
+      // Keep the hours of both charts below each other.
+      right: battery?.found && battery.loadToday ? 44 : 6,
     });
     const { root, x, y, slotW } = frame;
 
@@ -953,6 +974,7 @@ class AiEnergyForecastCard extends HTMLElement {
       max: 100,
       unit: "%",
       ariaLabel: t.battery_soc,
+      right: battery.loadToday ? 44 : 6,
     });
     const { root, x, y, slotW, pad, plotH } = frame;
     // Start line and range where the measurement ends.
@@ -977,6 +999,12 @@ class AiEnergyForecastCard extends HTMLElement {
       );
     }
     const points = [...joint, ...forecast.map((h) => `${x(index.get(h.start) + 1)},${y(h.soc)}`)];
+    const load = new Map(
+      (battery.loadToday ? this._forecastOf({ today: battery.loadToday, tomorrow: battery.loadTomorrow }) : [])
+        .filter((h) => index.has(h.start))
+        .map((h) => [h.start, h.energy_wh]),
+    );
+    if (load.size) this._drawLoad(frame, index, load);
     root.append(svg("polyline", { class: "line battery", points: points.join(" ") }));
     this._timeAxis(t, frame, hours);
 
@@ -986,7 +1014,7 @@ class AiEnergyForecastCard extends HTMLElement {
       const start = hours[i];
       const planned = forecastAt.get(start);
       const measured = actualAt.get(start);
-      if (!planned && !measured) return null;
+      if (!planned && !measured && !load.has(start)) return null;
       const { date, hour } = localParts(start);
       const end = `${(hour + 1) % 24}:00`;
       const flows = planned
@@ -1016,8 +1044,35 @@ class AiEnergyForecastCard extends HTMLElement {
                   this._socRange(planned) ? ` (${this._socRange(planned)})` : ""
                 }</div>${flows}`
             : ""
+        }
+        ${
+          load.has(start)
+            ? `<div><i class="dot consumption"></i>${escapeHtml(`${t.consumption} ${t.forecast}`)}
+                <b>${this._energy(load.get(start))}</b></div>`
+            : ""
         }`;
     });
+  }
+
+  /** Hourly consumption with its own axis on the right of the battery chart. */
+  _drawLoad(frame, index, load) {
+    const { root, x, y, slotW, pad, width } = frame;
+    const max = Math.max(1, ...load.values());
+    const scale = max >= 1000 ? 1000 : 1;
+    // Four steps, so that the labels share the grid lines of the percentages.
+    const raw = max / scale / 4;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].find((s) => s * power >= raw * 0.999) * power;
+    const decimals = step < 1 ? 2 : step % 1 ? 1 : 0;
+    const labelX = width - pad.right + 6;
+    for (let i = 0; i <= 4; i += 1) {
+      root.append(svg("text", { class: "axis", x: labelX, y: y(i * 25) + 4 }, this._format(i * step, decimals)));
+    }
+    root.append(svg("text", { class: "axis", x: labelX, y: 10 }, scale === 1000 ? "kWh" : "Wh"));
+    const points = [...load].map(
+      ([start, wh]) => `${x(index.get(start)) + slotW / 2},${y((wh / scale / (4 * step)) * 100)}`,
+    );
+    root.append(svg("polyline", { class: "line consumption", points: points.join(" ") }));
   }
 
   _drawAccuracy(t, series) {

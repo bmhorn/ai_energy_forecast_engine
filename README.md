@@ -271,6 +271,7 @@ type: custom:ai-energy-forecast-card
 target: both          # pv, consumption oder both
 period: both          # today, tomorrow oder both
 battery: true         # optional: Akkuprognose anzeigen
+battery_load: true    # optional: Verbrauchsprognose im Akku-Diagramm
 ```
 
 Die Karte zeigt:
@@ -289,7 +290,8 @@ Die Karte zeigt:
   um Mitternacht, wann der Akku voll bzw. leer ist und, wenn morgen
   angezeigt wird, Netzbezug und Einspeisung für morgen. Ein eigenes Diagramm
   zeigt den Akkustand in %: die Prognose als Linie, die wahrscheinliche Spanne
-  als helle Fläche und die gemessenen Werte von heute als Balken.
+  als helle Fläche und die gemessenen Werte von heute als Balken. Auf Wunsch
+  steht darin auch die Verbrauchsprognose, mit eigener Achse rechts.
 - **Genauigkeit:** den Fehler der Vortagesprognose für jeden Tag (siehe
   *Prognosefehler gestern (Prozent)*) und den Mittelwert über den Zeitraum.
 - **Modell und Training:** das aktive Modell und den Zeitpunkt des letzten
@@ -300,6 +302,7 @@ Die Karte zeigt:
 | `target` | `pv` | `pv`, `consumption` oder `both` für PV und Verbrauch zusammen. |
 | `period` | `both` | `today`, `tomorrow` oder `both` für heute und morgen. Bestimmt die Kennzahlen und den Zeitraum des Stundendiagramms. |
 | `battery` | `false` | `true` zeigt die [Akku-Prognose](#akku-prognose), wenn sie eingerichtet ist. Neu hinzugefügte Karten schalten sie automatisch ein, sobald es Akku-Sensoren gibt. |
+| `battery_load` | `false` | `true` zeigt im Akku-Diagramm zusätzlich die Verbrauchsprognose je Stunde. Funktioniert auch mit `target: pv`. |
 | `device_id` | | Nur bei mehreren Einträgen der Integration: das Gerät des gewünschten Eintrags. |
 | `title` | *PV-Prognose*, *Verbrauchsprognose* bzw. *Energieprognose* | Eigener Titel. |
 | `days` | `30` | Tage im Genauigkeitsdiagramm (7 bis 31). |
