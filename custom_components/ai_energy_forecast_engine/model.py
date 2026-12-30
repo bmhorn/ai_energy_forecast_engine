@@ -36,6 +36,8 @@ import math
 from typing import Any, Literal
 
 Target = Literal["pv", "consumption"]
+# Forecast and measured energy (Wh) of the 24 hours of past days, by ISO date.
+type PastDays = Mapping[str, Sequence[Sequence[float]]]
 
 # Ridge penalty relative to each feature's scale (diagonal of X'X), so features
 # with large values (temperature) are not favored over small ones (sun index).
@@ -105,6 +107,8 @@ class TrainResult:
     metrics: dict[str, Any]
     # Models that run alongside the selected one for comparison, by kind.
     candidates: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # How the last weeks would have been forecast, by "standard" and "radiation".
+    past: dict[str, PastDays] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
@@ -591,29 +595,29 @@ def train(
     ridge_won = mae_ridge is not None and (
         mae_profile is None or mae_ridge < mae_profile
     )
-    if "radiation" in candidates:
-        metrics.update(
-            _backtest_radiation(
-                "ridge" if ridge_won else "profile",
-                hours,
-                values,
-                limits=limits,
-                usable=usable,
-                location=location,
-            )
-        )
+    backtest, past = _backtest_metrics(
+        target,
+        "ridge" if ridge_won else "profile",
+        hours,
+        values,
+        radiation="radiation" in candidates,
+        limits=limits,
+        usable=usable,
+        location=location,
+    )
+    metrics.update(backtest)
     metrics["validation_mae_ridge_wh"] = _round(mae_ridge)
 
     if ridge_won:
         try:
             metrics["selected"] = "ridge"
-            return TrainResult(fit("ridge", len(hours)), metrics, candidates)
+            return TrainResult(fit("ridge", len(hours)), metrics, candidates, past)
         except ValueError:
             pass
 
     metrics["selected"] = "profile"
     metrics["reason"] = "ridge model did not beat the baseline"
-    return TrainResult(profile, metrics, candidates)
+    return TrainResult(profile, metrics, candidates, past)
 
 
 def _radiation_candidate(
@@ -630,28 +634,30 @@ def _radiation_candidate(
     return _fit_radiation([hour for hour, _ in known], [value for _, value in known])
 
 
-def _backtest_radiation(
-    standard: str,
+def _backtest(
+    target: Target,
+    kinds: Sequence[str],
     hours: Sequence[HourInput],
     values: Sequence[float],
     *,
     limits: Sequence[float | None],
     usable: Sequence[bool],
     location: Location,
-) -> dict[str, Any]:
-    """Compare the radiation model with the standard one on the last weeks.
+) -> tuple[int, dict[str, dict[datetime, tuple[float, float]]]]:
+    """Forecast the last weeks with models that only know the time before.
 
-    Each week is predicted by models that only know the time before it. Hours
-    without known radiation are left out for both models. The errors of the
-    single days also show how far the forecasts can be off.
+    Returns the number of weeks and, for each model kind, the (forecast,
+    measured) pair of every hour. If the radiation model takes part, hours
+    without known radiation are left out for all models.
     """
-    known = [index for index, hour in enumerate(hours) if has_radiation(hour)]
+    known = [
+        index
+        for index, hour in enumerate(hours)
+        if "radiation" not in kinds or has_radiation(hour)
+    ]
     end = hours[-1].start
-    errors = {"radiation": 0.0, standard: 0.0}
-    days: dict[str, dict[date, list[tuple[float, float]]]] = {
-        kind: defaultdict(list) for kind in errors
-    }
-    compared = weeks = 0
+    pairs: dict[str, dict[datetime, tuple[float, float]]] = {k: {} for k in kinds}
+    weeks = 0
     for week in range(BACKTEST_WEEKS):
         week_end = end - timedelta(days=7 * week)
         week_start = week_end - timedelta(days=7)
@@ -663,10 +669,12 @@ def _backtest_radiation(
         past_values = [values[i] for i in past]
         try:
             models = {
-                "radiation": _fit_radiation(past_hours, past_values),
-                standard: (_fit_ridge if standard == "ridge" else _fit_profile)(
-                    "pv", past_hours, past_values, location
-                ),
+                kind: _fit_radiation(past_hours, past_values)
+                if kind == "radiation"
+                else (_fit_ridge if kind == "ridge" else _fit_profile)(
+                    target, past_hours, past_values, location
+                )
+                for kind in kinds
             }
         except ValueError:
             continue
@@ -674,33 +682,144 @@ def _backtest_radiation(
             predicted = predict(
                 model, [hours[i] for i in test], location, [limits[i] for i in test]
             )
-            errors[kind] += sum(
-                abs(p - values[i]) for p, i in zip(predicted, test, strict=True)
-            )
             for p, i in zip(predicted, test, strict=True):
-                day = hours[i].start.astimezone(location.time_zone).date()
-                days[kind][day].append((p, values[i]))
-        compared += len(test)
+                pairs[kind][hours[i].start] = (p, values[i])
         weeks += 1
-    if weeks < MIN_BACKTEST_WEEKS:
-        return {}
-    peak = learned_peak(values)
-    ranges = {
-        "radiation" if kind == "radiation" else "standard": learned.as_dict()
-        for kind, by_day in days.items()
-        # Days with a change to or from summer time have 23 hours or more.
-        if (
-            learned := ForecastRange.learn(
-                [pairs for pairs in by_day.values() if len(pairs) >= 23], peak
-            )
-        )
-    }
+    return weeks, pairs
+
+
+def _by_day(
+    pairs: Mapping[datetime, tuple[float, float]], location: Location
+) -> dict[date, list[tuple[float, float]]]:
+    """Group the pairs by local day, in the order of the hours."""
+    days: dict[date, list[tuple[float, float]]] = defaultdict(list)
+    for start, pair in sorted(pairs.items()):
+        days[start.astimezone(location.time_zone).date()].append(pair)
+    return days
+
+
+def _whole_days(days: Mapping[date, list[tuple[float, float]]]) -> PastDays:
+    """Return the complete days of 24 hours in a JSON serializable form."""
     return {
+        day.isoformat(): [[round(p), round(a)] for p, a in pairs]
+        for day, pairs in days.items()
+        if len(pairs) == 24
+    }
+
+
+def _backtest_metrics(
+    target: Target,
+    standard: str,
+    hours: Sequence[HourInput],
+    values: Sequence[float],
+    *,
+    radiation: bool,
+    limits: Sequence[float | None],
+    usable: Sequence[bool],
+    location: Location,
+) -> tuple[dict[str, Any], dict[str, PastDays]]:
+    """Forecast the last weeks in hindsight; returns metrics and past days.
+
+    For PV, this compares the radiation model with the standard one, and the
+    errors of the single days show how far the forecasts can be off.
+    """
+    if target == "pv" and not radiation:
+        return {}, {}
+    weeks, pairs = _backtest(
+        target,
+        ("radiation", standard) if radiation else (standard,),
+        hours,
+        values,
+        limits=limits,
+        usable=usable,
+        location=location,
+    )
+    if weeks < MIN_BACKTEST_WEEKS:
+        return {}, {}
+    if target == "consumption":
+        return {}, {"standard": _whole_days(_by_day(pairs[standard], location))}
+    peak = learned_peak(values)
+    ranges = {}
+    past = {}
+    errors = {}
+    for kind, by_hour in pairs.items():
+        name = "radiation" if kind == "radiation" else "standard"
+        errors[name] = sum(abs(p - a) for p, a in by_hour.values()) / len(by_hour)
+        days = _by_day(by_hour, location)
+        past[name] = _whole_days(days)
+        # Days with a change to or from summer time have 23 hours or more.
+        if learned := ForecastRange.learn(
+            [day for day in days.values() if len(day) >= 23], peak
+        ):
+            ranges[name] = learned.as_dict()
+    metrics = {
         "ranges": ranges,
         "backtest_weeks": weeks,
-        "backtest_mae_standard_wh": _round(errors[standard] / compared),
-        "backtest_mae_radiation_wh": _round(errors["radiation"] / compared),
+        "backtest_mae_standard_wh": _round(errors["standard"]),
+        "backtest_mae_radiation_wh": _round(errors["radiation"]),
     }
+    return metrics, past
+
+
+def past_scenarios(
+    now: datetime,
+    hours: Sequence[datetime],
+    pv: Sequence[float],
+    consumption: Sequence[float],
+    *,
+    past_pv: PastDays,
+    past_consumption: PastDays,
+    time_zone: tzinfo,
+    peak: float,
+    pv_limit: float | None = None,
+) -> list[tuple[list[float], list[float]]]:
+    """Return how PV and consumption may turn out, one scenario per past day.
+
+    Each scenario assumes that today and tomorrow the forecasts will be as far
+    off as on two consecutive past days. PV is scaled as a whole, because it is
+    the clouds of the day that differ; consumption changes hour by hour.
+    ``hours`` covers today and tomorrow, ``pv`` includes the correction by
+    today's measurements, so only what is left after it counts for today.
+    """
+    today = now.astimezone(time_zone).date()
+    current = now.astimezone(time_zone).hour
+    offset = RANGE_DAY_OFFSET * peak
+    local = [hour.astimezone(time_zone) for hour in hours]
+    # Hours of today that are over play no role in the simulation.
+    rest = [i for i, h in enumerate(local) if h.date() == today and h.hour >= current]
+    following = [i for i, h in enumerate(local) if h.date() > today]
+    totals = [sum(pv[i] for i in part) for part in (rest, following)]
+
+    def ratio(day: Sequence[Sequence[float]], first: int) -> float:
+        done, left = day[:first], day[first:]
+        factor = intraday_factor([p for p, _ in done], [a for _, a in done], peak)
+        return (sum(a for _, a in left) + offset) / (
+            factor * sum(p for p, _ in left) + offset
+        )
+
+    scenarios = []
+    for key in sorted(past_pv.keys() & past_consumption.keys()):
+        after = (date.fromisoformat(key) + timedelta(days=1)).isoformat()
+        if after not in past_pv or after not in past_consumption:
+            continue
+        scenario_pv = list(pv)
+        scenario_consumption = list(consumption)
+        for part, total, day, first in (
+            (rest, totals[0], key, current),
+            (following, totals[1], after, 0),
+        ):
+            if total > 0:
+                expected = max(
+                    0.0, (total + offset) * ratio(past_pv[day], first) - offset
+                )
+                for i in part:
+                    value = pv[i] * expected / total
+                    scenario_pv[i] = value if pv_limit is None else min(value, pv_limit)
+            for i in part:
+                forecast, measured = past_consumption[day][local[i].hour]
+                scenario_consumption[i] = max(0.0, consumption[i] + measured - forecast)
+        scenarios.append((scenario_pv, scenario_consumption))
+    return scenarios
 
 
 def _round(value: float | None) -> float | None:

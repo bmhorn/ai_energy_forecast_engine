@@ -27,7 +27,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import math
-from statistics import median
+from statistics import fmean, median, quantiles
 
 ONE_HOUR = timedelta(hours=1)
 # Learning: windows of pure charging or discharging with a clear change.
@@ -52,6 +52,10 @@ MIN_LOCKED_DEMAND_WH = 50.0
 MIN_LOCKED_SOC_ABOVE_EMPTY = 4.0
 MIN_LOCKED_HOURS = 20
 MIN_RELEASES = 5
+# The range needs this many scenarios. Batteries report whole percents, so it
+# is at least this much wider than the simulations on each side.
+MIN_SCENARIOS = 14
+RANGE_MARGIN = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +97,9 @@ class BatteryHour:
     discharge_wh: float  # delivered to the house
     grid_import_wh: float
     grid_export_wh: float
+    # Likely range of the state of charge (%), None until it is known.
+    low_soc: float | None = None
+    high_soc: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,13 +109,20 @@ class BatteryForecast:
     hours: list[BatteryHour]
     full_at: datetime | None  # first time the maximum is reached
     empty_at: datetime | None  # first time the minimum is reached
+    # How likely that is until the end of the forecast (0..1), None if unknown
+    full_probability: float | None = None
+    empty_probability: float | None = None
+
+    def hour_until(self, when: datetime) -> BatteryHour | None:
+        """Return the simulated hour that ends at when."""
+        for hour in self.hours:
+            if hour.start + ONE_HOUR == when:
+                return hour
+        return None
 
     def soc_at(self, when: datetime) -> float | None:
         """Return the simulated state of charge at the end of the hour before when."""
-        for hour in self.hours:
-            if hour.start + ONE_HOUR == when:
-                return hour.soc
-        return None
+        return None if (hour := self.hour_until(when)) is None else hour.soc
 
 
 def learn_battery(
@@ -390,3 +404,67 @@ def simulate(
             )
         )
     return BatteryForecast(result, full_at, empty_at)
+
+
+def simulate_scenarios(
+    now: datetime,
+    soc: float,
+    *,
+    hours: Sequence[datetime],
+    scenarios: Sequence[tuple[Sequence[float], Sequence[float]]],
+    settings: BatterySettings,
+) -> BatteryForecast | None:
+    """Combine the simulations of several (PV, consumption) scenarios.
+
+    Small errors of the forecasts can decide whether the battery reaches the
+    release or becomes empty. The median of the scenarios is therefore closer
+    to the measurements than one simulation of the most likely values. Becoming
+    full or empty is only forecast if it happens in at least half of them.
+    None if there are too few scenarios.
+    """
+    if len(scenarios) < MIN_SCENARIOS:
+        return None
+    runs = [
+        simulate(
+            now, soc, hours=hours, pv_wh=pv, consumption_wh=used, settings=settings
+        )
+        for pv, used in scenarios
+    ]
+    combined = []
+    for same_hour in zip(*(run.hours for run in runs), strict=True):
+        socs = [hour.soc for hour in same_hour]
+        middle = median(socs)
+        deciles = quantiles(socs, n=10)
+        combined.append(
+            BatteryHour(
+                start=same_hour[0].start,
+                soc=middle,
+                charge_wh=fmean(hour.charge_wh for hour in same_hour),
+                discharge_wh=fmean(hour.discharge_wh for hour in same_hour),
+                grid_import_wh=fmean(hour.grid_import_wh for hour in same_hour),
+                grid_export_wh=fmean(hour.grid_export_wh for hour in same_hour),
+                low_soc=max(0.0, min(deciles[0], middle) - RANGE_MARGIN),
+                high_soc=min(100.0, max(deciles[-1], middle) + RANGE_MARGIN),
+            )
+        )
+    full_at, full_probability = _likely_time(now, [run.full_at for run in runs])
+    empty_at, empty_probability = _likely_time(now, [run.empty_at for run in runs])
+    return BatteryForecast(
+        combined, full_at, empty_at, full_probability, empty_probability
+    )
+
+
+def _likely_time(
+    now: datetime, times: Sequence[datetime | None]
+) -> tuple[datetime | None, float]:
+    """Return the median time, None if it is unlikely, and the probability.
+
+    A few dozen past days cannot prove that something is certain or impossible,
+    so the probability keeps a small distance from 0 and 1.
+    """
+    known = sorted(time for time in times if time is not None)
+    if known and known[0] <= now:  # already the case, in all scenarios
+        return now, 1.0
+    likely = 2 * len(known) >= len(times)
+    probability = (len(known) + 1) / (len(times) + 2)
+    return (known[len(known) // 2] if likely else None), probability

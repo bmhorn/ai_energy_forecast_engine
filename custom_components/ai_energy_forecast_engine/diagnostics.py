@@ -48,6 +48,11 @@ async def async_get_config_entry_diagnostics(
         },
         "learned_battery": stored.get("battery"),
         "battery_release": coordinator.battery_release(),
+        # Days from which the ranges are derived.
+        "past_days": {
+            target: {kind: len(days) for kind, days in kinds.items()}
+            for target, kinds in stored.get("past_days", {}).items()
+        },
         "intraday_factor": data.intraday_factor if data else None,
         "weather_log_hours": len(stored.get("weather", {})),
         "weather_forecast_available": data.weather_available if data else None,

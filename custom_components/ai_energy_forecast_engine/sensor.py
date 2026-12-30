@@ -21,7 +21,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .battery import BatteryForecast
+from .battery import BatteryForecast, BatteryHour
 from .const import BATTERY_REFRESH_INTERVAL, DOMAIN, TARGET_PV
 from .coordinator import (
     ONE_HOUR,
@@ -309,6 +309,29 @@ class BatterySensorDescription(SensorEntityDescription):
     """Describes a sensor of the simulated battery."""
 
     value_fn: Callable[[BatteryForecast, datetime], Any]
+    attributes_fn: Callable[[BatteryForecast, datetime], dict[str, Any]] | None = None
+
+
+def _next_hour_end(now: datetime) -> datetime:
+    return floor_hour(now) + 2 * ONE_HOUR
+
+
+def _day_end(now: datetime) -> datetime:
+    return local_day_bounds(dt_util.as_local(now).date())[1]
+
+
+def _soc_range(hour: BatteryHour | None) -> dict[str, float]:
+    """Return the likely range, nothing while it is unknown."""
+    if hour is None or hour.low_soc is None or hour.high_soc is None:
+        return {}
+    return {
+        "low_soc": round(hour.low_soc, 1),
+        "high_soc": round(hour.high_soc, 1),
+    }
+
+
+def _probability(value: float | None) -> dict[str, int]:
+    return {} if value is None else {"probability": round(value * 100)}
 
 
 def _soc_after(forecast: BatteryForecast, when: datetime) -> float | None:
@@ -332,16 +355,16 @@ def _grid_tomorrow(field_name: str) -> Callable[[BatteryForecast, datetime], Any
 BATTERY_SENSORS: tuple[BatterySensorDescription, ...] = (
     BatterySensorDescription(
         key="soc_next_hour",
-        value_fn=lambda f, n: _soc_after(f, floor_hour(n) + 2 * ONE_HOUR),
+        value_fn=lambda f, n: _soc_after(f, _next_hour_end(n)),
+        attributes_fn=lambda f, n: _soc_range(f.hour_until(_next_hour_end(n))),
         device_class=SensorDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
         suggested_display_precision=0,
     ),
     BatterySensorDescription(
         key="soc_end_of_day",
-        value_fn=lambda f, n: _soc_after(
-            f, local_day_bounds(dt_util.as_local(n).date())[1]
-        ),
+        value_fn=lambda f, n: _soc_after(f, _day_end(n)),
+        attributes_fn=lambda f, n: _soc_range(f.hour_until(_day_end(n))),
         device_class=SensorDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
         suggested_display_precision=0,
@@ -349,11 +372,13 @@ BATTERY_SENSORS: tuple[BatterySensorDescription, ...] = (
     BatterySensorDescription(
         key="full_at",
         value_fn=lambda f, n: f.full_at,
+        attributes_fn=lambda f, n: _probability(f.full_probability),
         device_class=SensorDeviceClass.TIMESTAMP,
     ),
     BatterySensorDescription(
         key="empty_at",
         value_fn=lambda f, n: f.empty_at,
+        attributes_fn=lambda f, n: _probability(f.empty_probability),
         device_class=SensorDeviceClass.TIMESTAMP,
     ),
     BatterySensorDescription(
@@ -429,10 +454,17 @@ class BatterySensor(CoordinatorEntity[ForecastCoordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the hourly simulation on the main battery sensor."""
-        if self.entity_description.key != "soc_next_hour" or self._forecast is None:
+        """Return range or probability, on the main sensor also every hour."""
+        if (
+            self._forecast is None
+            or (fn := self.entity_description.attributes_fn) is None
+        ):
             return None
+        attributes = fn(self._forecast, dt_util.utcnow())
+        if self.entity_description.key != "soc_next_hour":
+            return attributes
         return {
+            **attributes,
             ATTR_FORECAST: [
                 {
                     "start": dt_util.as_local(hour.start).isoformat(),
@@ -441,6 +473,7 @@ class BatterySensor(CoordinatorEntity[ForecastCoordinator], SensorEntity):
                     "discharge_wh": round(hour.discharge_wh, 1),
                     "grid_import_wh": round(hour.grid_import_wh, 1),
                     "grid_export_wh": round(hour.grid_export_wh, 1),
+                    **_soc_range(hour),
                 }
                 for hour in self._forecast.hours
             ],

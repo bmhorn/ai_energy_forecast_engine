@@ -14,6 +14,9 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )
 
+from custom_components.ai_energy_forecast_engine import (
+    coordinator as coordinator_module,
+)
 from custom_components.ai_energy_forecast_engine.battery import (
     BatterySettings,
     is_released,
@@ -22,6 +25,7 @@ from custom_components.ai_energy_forecast_engine.battery import (
     learn_idle_loss,
     learn_release,
     simulate,
+    simulate_scenarios,
 )
 from custom_components.ai_energy_forecast_engine.const import (
     CONF_AC_LIMIT,
@@ -193,6 +197,45 @@ def test_discharge_waits_for_the_release() -> None:
     # ... after which the battery is locked again.
     ended = run(16, True, [0, 1500, 0])
     assert [round(h.soc) for h in ended.hours] == [10, 15, 15]
+
+
+def test_simulate_scenarios() -> None:
+    settings = BatterySettings(capacity_wh=10_000, min_soc=10, efficiency=1)
+    hours = [START + timedelta(hours=i) for i in range(4)]
+
+    def run(consumption: list[float], soc: float = 50):
+        return simulate_scenarios(
+            START,
+            soc,
+            hours=hours,
+            scenarios=[([0] * 4, [wh] * 4) for wh in consumption],
+            settings=settings,
+        )
+
+    # Too few past days to say anything about the range.
+    assert run([1000] * 13) is None
+
+    # 0, 100, ... 2000 Wh per hour: 11 of 21 use up the 4000 Wh in four hours.
+    forecast = run([100.0 * i for i in range(21)])
+    assert [hour.soc for hour in forecast.hours] == pytest.approx([40, 30, 20, 10])
+    first, last = forecast.hours[0], forecast.hours[-1]
+    assert first.low_soc < 35 < 45 < first.high_soc
+    assert last.low_soc == pytest.approx(9)
+    assert last.high_soc > 40
+    assert forecast.empty_probability == pytest.approx(12 / 23)
+    assert START + timedelta(hours=2) < forecast.empty_at <= START + timedelta(hours=4)
+    # Never full, but a few days are no proof that it cannot happen.
+    assert forecast.full_at is None
+    assert forecast.full_probability == pytest.approx(1 / 23)
+
+    # Unlikely: a probability, but no time.
+    unlikely = run([2000.0] * 5 + [100.0] * 15)
+    assert unlikely.empty_at is None
+    assert unlikely.empty_probability == pytest.approx(6 / 22)
+
+    # Empty right now is certain.
+    empty = run([500.0] * 20, soc=10)
+    assert (empty.empty_at, empty.empty_probability) == (START, 1)
 
 
 def _battery_history(cycles: int, capacity: float, loss: float):
@@ -659,6 +702,57 @@ async def test_battery_sensors(
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert _state(hass, entry, "empty_at").state == "2026-06-15T10:30:00+00:00"
+
+
+@pytest.mark.usefixtures("berlin", "mock_energy_history", "battery_states")
+async def test_battery_range(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(NOW)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            **BOTH,
+            CONF_BATTERY_SOC_ENTITY: SOC,
+            CONF_BATTERY_CAPACITY: 20,
+            CONF_BATTERY_MIN_SOC_ENTITY: MIN_SOC,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # Without enough past days there is only the single simulation.
+    assert "low_soc" not in _state(hass, entry, "soc_next_hour").attributes
+    assert "probability" not in _state(hass, entry, "empty_at").attributes
+
+    coordinator: ForecastCoordinator = entry.runtime_data
+    days = [f"2026-05-{day:02}" for day in range(1, 31)]
+    coordinator.stored["metrics"]["pv"]["learned_peak_w"] = 1000
+    coordinator.stored["past_days"] = {
+        "pv": {"standard": {day: [[100, 100]] * 24 for day in days}},
+        "consumption": {
+            "standard": {
+                day: [[300, 200 + 200 * (i % 2)]] * 24 for i, day in enumerate(days)
+            }
+        },
+    }
+    with patch.object(
+        coordinator_module, "simulate_scenarios", wraps=simulate_scenarios
+    ) as simulated:
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    # All battery sensors share one simulation.
+    assert simulated.call_count == 1
+    assert len(simulated.call_args.kwargs["scenarios"]) == 29
+
+    main = _state(hass, entry, "soc_next_hour")
+    assert main.attributes["low_soc"] < float(main.state) < main.attributes["high_soc"]
+    assert {"low_soc", "high_soc"} <= set(main.attributes["forecast"][0])
+    midnight = _state(hass, entry, "soc_end_of_day").attributes
+    assert midnight["low_soc"] <= midnight["high_soc"]
+    assert "forecast" not in midnight
+    for key in ("full_at", "empty_at"):
+        assert 0 < _state(hass, entry, key).attributes["probability"] <= 100
 
 
 @pytest.mark.usefixtures("berlin", "mock_energy_history", "battery_states")

@@ -17,6 +17,7 @@ from custom_components.ai_energy_forecast_engine.model import (
     learned_peak,
     limit_exceeded,
     mean_absolute_error,
+    past_scenarios,
     predict,
     solar_elevation,
     train,
@@ -275,3 +276,72 @@ def test_radiation_model_needs_radiation() -> None:
     assert set(train("consumption", hours, consumption, BERLIN).candidates) == {
         "profile"
     }
+
+
+def test_training_keeps_past_days() -> None:
+    hours, pv = _radiation_data(30)
+    past = train("pv", hours, pv, BERLIN).past
+    assert set(past) == {"radiation", "standard"}
+    # Two weeks of whole local days; the first and the last one are incomplete.
+    assert len(past["radiation"]) == 13
+    assert all(len(day) == 24 for day in past["radiation"].values())
+    assert json.loads(json.dumps(past)) == past
+
+    measured = {h.start: v for h, v in zip(hours, pv, strict=True)}
+    day = max(past["radiation"])
+    noon = datetime.fromisoformat(f"{day}T12:00:00+02:00").astimezone(UTC)
+    assert past["radiation"][day][12][1] == round(measured[noon])
+
+    hours, pv, consumption = _data(30)
+    assert set(train("consumption", hours, consumption, BERLIN).past) == {"standard"}
+    # Without radiation there is no range for PV either.
+    assert train("pv", hours, pv, BERLIN).past == {}
+
+
+def test_past_scenarios() -> None:
+    midnight = datetime(2026, 4, 30, 22, tzinfo=UTC)  # 1 May, 00:00 local
+    hours = [midnight + timedelta(hours=i) for i in range(48)]
+    pv = [1000.0 if 8 <= i % 24 < 16 else 0.0 for i in range(48)]
+
+    def past_day(factor: float):
+        return [[value, value * factor] for value in pv[:24]]
+
+    def used(measured: float):
+        return [[300, measured]] * 24
+
+    def scenarios(now: datetime, **kwargs):
+        return past_scenarios(
+            now,
+            hours,
+            pv,
+            [300.0] * 48,
+            past_pv={
+                "2026-04-01": past_day(1),
+                "2026-04-02": past_day(0.5),
+                "2026-04-03": past_day(2),
+                "2026-04-05": past_day(1),  # the 4th is missing
+            },
+            past_consumption={
+                f"2026-04-0{day}": used(measured)
+                for day, measured in ((1, 300), (2, 500), (3, 0), (5, 300))
+            },
+            time_zone=BERLIN.time_zone,
+            peak=1000,
+            **kwargs,
+        )
+
+    # Pairs of consecutive days: 1st and 2nd, 2nd and 3rd.
+    first, second = scenarios(midnight)
+    assert first[0][10] == pytest.approx(1000)
+    assert first[0][34] == pytest.approx(500)
+    assert first[1] == [300.0] * 24 + [500.0] * 24
+    assert second[0][10] == pytest.approx(500)
+    assert second[0][34] == pytest.approx(2000)
+    assert second[1] == [500.0] * 24 + [0.0] * 24
+    assert first[0][0] == second[0][0] == 0
+    assert scenarios(midnight, pv_limit=1500)[1][0][34] == 1500
+
+    # At noon, today's measurements have already corrected most of the error.
+    _, second = scenarios(midnight + timedelta(hours=12))
+    assert 800 < second[0][13] < 1200
+    assert second[0][34] == pytest.approx(2000)

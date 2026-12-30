@@ -25,7 +25,8 @@ Neigung oder Modulleistung.
   hat, etwa einen Shelly Pro 3EM, bekommt den Hausverbrauch aus Netzbezug,
   Einspeisung, PV und optional Batterie berechnet.
 - **Wahrscheinliche Spanne:** Zur PV-Prognose siehst du, wie weit der Ertrag
-  je nach Wetter darüber oder darunter liegen kann.
+  je nach Wetter darüber oder darunter liegen kann, zur Akku-Prognose, wie
+  weit der Akkustand abweichen kann.
 - **Akku-Prognose:** zeigt, wie sich der Akkustand heute und morgen
   entwickelt, wann der Akku voll oder leer ist und wie viel Strom du morgen
   aus dem Netz brauchst. Kapazität und Verluste lernt sie aus den Messwerten.
@@ -154,6 +155,21 @@ Speicher zusätzlich aus dem Netz (etwa bei dynamischem Stromtarif) oder hast du
 Großverbraucher aus der Verbrauchsprognose herausgerechnet, weicht die
 Prognose entsprechend ab.
 
+#### Spanne und Wahrscheinlichkeit
+
+Schon kleine Abweichungen bei Wetter oder Verbrauch entscheiden manchmal, ob
+der Akku noch voll wird oder nachts leer ist. Deshalb spielt die Integration
+durch, wie sich der Akku entwickelt, wenn die Prognosen so weit danebenliegen
+wie an den vergangenen Tagen. Daraus ergeben sich:
+
+- **Akkustand:** der mittlere Verlauf und die wahrscheinliche Spanne. Etwa 8 von
+  10 Fällen sollen darin liegen.
+- **Voll um und leer um:** die Uhrzeit und wie wahrscheinlich es heute oder
+  morgen dazu kommt. Unter 50 % bleibt die Uhrzeit unbekannt.
+
+Dafür braucht die Integration etwa vier Wochen Messwerte und Open-Meteo. Bis
+dahin zeigt sie den Verlauf ohne Spanne und Wahrscheinlichkeit.
+
 #### Was die Integration selbst lernt
 
 Trage in der [Netzbilanz](#verbrauch-aus-der-netzbilanz) auch die Sensoren für
@@ -238,8 +254,8 @@ Mit eingerichteter Akku-Prognose kommen diese Sensoren hinzu:
 | --- | --- | --- |
 | Akkustand Prognose nächste Stunde | % | Erwarteter Akkustand am Ende der nächsten Stunde. |
 | Akkustand Prognose Mitternacht | % | Erwarteter Akkustand heute um 24 Uhr. |
-| Akku voll um | Zeitpunkt | Wann der Akku voraussichtlich den maximalen Ladestand erreicht (heute oder morgen), sonst unbekannt. |
-| Akku leer um | Zeitpunkt | Wann der Akku voraussichtlich den minimalen Ladestand erreicht, sonst unbekannt. |
+| Akku voll um | Zeitpunkt | Wann der Akku voraussichtlich den maximalen Ladestand erreicht (heute oder morgen), sonst unbekannt. Siehe [Spanne und Wahrscheinlichkeit](#spanne-und-wahrscheinlichkeit). |
+| Akku leer um | Zeitpunkt | Wann der Akku voraussichtlich den minimalen Ladestand erreicht (heute oder morgen), sonst unbekannt. |
 | Netzbezug Prognose morgen | kWh | Erwarteter Strombezug aus dem Netz morgen, nach Abzug dessen, was der Akku liefert. |
 | Einspeisung Prognose morgen | kWh | Erwartete Einspeisung morgen, nach dem Laden des Akkus. |
 
@@ -272,8 +288,8 @@ Die Karte zeigt:
 - **Akku** (optional): erwarteter Akkustand nach der nächsten Stunde und
   um Mitternacht, wann der Akku voll bzw. leer ist und, wenn morgen
   angezeigt wird, Netzbezug und Einspeisung für morgen. Ein eigenes Diagramm
-  zeigt den Akkustand in %: die Prognose als Linie, die gemessenen Werte von
-  heute als Balken.
+  zeigt den Akkustand in %: die Prognose als Linie, die wahrscheinliche Spanne
+  als helle Fläche und die gemessenen Werte von heute als Balken.
 - **Genauigkeit:** den Fehler der Vortagesprognose für jeden Tag (siehe
   *Prognosefehler gestern (Prozent)*) und den Mittelwert über den Zeitraum.
 - **Modell und Training:** das aktive Modell und den Zeitpunkt des letzten
@@ -312,8 +328,10 @@ weiterverwenden willst. Die Stundenwerte stehen in Attributen der Sensoren:
 | PV Prognose heute | `intraday_factor` | Faktor, mit dem der Rest des Tages an die heutigen Messwerte angepasst wurde. |
 | Prognose heute / morgen | `model` | Aktives Modell, siehe [Funktionsweise](#funktionsweise): `profile` (Durchschnitt), `ridge` (Regression) oder `radiation` (Strahlungsmodell). |
 | Prognosefehler gestern | `history` | Auswertung der letzten bis zu 31 Tage. |
-| Akkustand Prognose nächste Stunde | `forecast` | Akkustand am Ende jeder Stunde, dazu Laden, Entladen, Netzbezug und Einspeisung. |
+| Akkustand Prognose nächste Stunde | `forecast` | Akkustand am Ende jeder Stunde, dazu Laden, Entladen, Netzbezug und Einspeisung, mit Spanne (`low_soc`, `high_soc`). |
 | Akkustand Prognose nächste Stunde | `actual` | Gemessener Akkustand am Ende der vergangenen Stunden von heute. |
+| Akkustand Prognose nächste Stunde / Mitternacht | `low_soc`, `high_soc` | Wahrscheinliche Spanne des Akkustands in %. |
+| Akku voll um / leer um | `probability` | Wahrscheinlichkeit in %, dass es heute oder morgen dazu kommt. |
 
 So sieht *PV Prognose heute* aus:
 
@@ -375,7 +393,7 @@ jeweils das Modell, das zuletzt besser getroffen hat:
 | --- | --- |
 | ab 1 Stunde | *Baseline:* Durchschnitt gleicher Stunden, beim Verbrauch getrennt nach Arbeitstag und freiem Tag. |
 | ab 2 Wochen | *Regression*, wenn sie besser ist: PV nach Sonnenstand, Bewölkung und Temperatur, Verbrauch nach Uhrzeit, Tagtyp und Temperatur. |
-| ab 4 Wochen | *Strahlungsmodell* (nur PV, nur mit Open-Meteo), wenn es besser ist: rechnet mit der vorhergesagten Sonnenstrahlung. Außerdem erscheint die Spanne der PV-Prognose. |
+| ab 4 Wochen | *Strahlungsmodell* (nur PV, nur mit Open-Meteo), wenn es besser ist: rechnet mit der vorhergesagten Sonnenstrahlung. Außerdem erscheinen die Spannen von PV- und Akku-Prognose. |
 
 Schon vorhandene Messwerte in Home Assistant zählen mit. Läuft dein
 Energiesensor seit Monaten, startet die Integration gleich mit der letzten

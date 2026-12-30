@@ -50,6 +50,7 @@ from .battery import (
     learn_idle_loss,
     learn_release,
     simulate,
+    simulate_scenarios,
 )
 from .const import (
     CANDIDATE_MIN_DAYS,
@@ -106,6 +107,7 @@ from .model import (
     has_radiation,
     intraday_factor,
     mean_absolute_error,
+    past_scenarios,
     predict,
     train,
     weighted_absolute_percentage_error,
@@ -122,6 +124,7 @@ VARIANT_STANDARD = "standard"
 VARIANT_RADIATION = "radiation"
 
 ONE_HOUR = timedelta(hours=1)
+BATTERY_CACHE_TIME = timedelta(minutes=1)
 
 
 @dataclass(slots=True)
@@ -344,6 +347,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         self._weather_source: str | None = None
         self._open_meteo_failed = False
         # State of charge and discharge of the last days, for the release.
+        self._battery_cache: tuple[Any, datetime, BatteryForecast] | None = None
         self._release_history: tuple[
             dict[datetime, tuple[float, float]], dict[datetime, float]
         ] = ({}, {})
@@ -585,13 +589,60 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         forecasts = self.data.forecasts
         if TARGET_PV not in forecasts or TARGET_CONSUMPTION not in forecasts:
             return None
-        return simulate(
+        # All battery sensors ask at about the same time.
+        key = (self.data, soc, settings)
+        if (cache := self._battery_cache) is not None:
+            (data, *inputs), cached_at, cached = cache
+            if (
+                data is self.data
+                and inputs == [soc, settings]
+                and abs(now - cached_at) < BATTERY_CACHE_TIME
+            ):
+                return cached
+        soc = min(max(soc, 0.0), 100.0)
+        result = simulate_scenarios(
             now,
-            min(max(soc, 0.0), 100.0),
+            soc,
+            hours=self.data.hours,
+            scenarios=self._battery_scenarios(now),
+            settings=settings,
+        ) or simulate(
+            now,
+            soc,
             hours=self.data.hours,
             pv_wh=forecasts[TARGET_PV],
             consumption_wh=forecasts[TARGET_CONSUMPTION],
             settings=settings,
+        )
+        self._battery_cache = (key, now, result)
+        return result
+
+    def _battery_scenarios(
+        self, now: datetime
+    ) -> list[tuple[list[float], list[float]]]:
+        """Return how the energy forecasts may turn out, judging by past days."""
+        data = self.data
+        past = self.stored["past_days"]
+        kind = (
+            VARIANT_RADIATION
+            if data.models.get(TARGET_PV) == VARIANT_RADIATION
+            else VARIANT_STANDARD
+        )
+        past_pv = (past.get(TARGET_PV) or {}).get(kind)
+        past_consumption = (past.get(TARGET_CONSUMPTION) or {}).get(VARIANT_STANDARD)
+        peak = (self.stored["metrics"].get(TARGET_PV) or {}).get("learned_peak_w")
+        if not past_pv or not past_consumption or not peak:
+            return []
+        return past_scenarios(
+            now,
+            data.hours,
+            data.forecasts[TARGET_PV],
+            data.forecasts[TARGET_CONSUMPTION],
+            past_pv=past_pv,
+            past_consumption=past_consumption,
+            time_zone=self.location.time_zone,
+            peak=peak,
+            pv_limit=data.pv_limit_wh,
         )
 
     @property
@@ -651,6 +702,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             "models",
             "candidates",
             "metrics",
+            "past_days",
             "weather",
             "day_ahead",
             "accuracy",
@@ -864,6 +916,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         models: dict[str, Any] = {}
         candidates: dict[str, Any] = {}
         metrics: dict[str, Any] = {}
+        past_days: dict[str, Any] = {}
         energies: dict[str, dict[datetime, float]] = {}
         for target, entity_id in self.targets.items():
             energy = await self._async_target_history(target, entity_id, start, end)
@@ -888,11 +941,13 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             models[target] = result.model
             candidates[target] = result.candidates
             metrics[target] = result.metrics
+            past_days[target] = result.past
             self._update_history_issue(target, entity_id, has_history=bool(hours))
             LOGGER.debug("Trained %s model for %s: %s", target, entity_id, metrics)
         self.stored["models"] = models
         self.stored["candidates"] = candidates
         self.stored["metrics"] = metrics
+        self.stored["past_days"] = past_days
         self.stored["trained_at"] = now.isoformat()
         self.stored["trained_config"] = self.training_config
         self.stored["battery"] = await self._async_learn_battery(start, end, energies)

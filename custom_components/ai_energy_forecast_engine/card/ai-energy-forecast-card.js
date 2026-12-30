@@ -81,6 +81,9 @@ const TEXTS = {
     battery_soc: "Akkustand",
     battery_soc_at: "Akkustand um {time}",
     battery_legend: "Linie: Prognose · Balken: gemessen",
+    battery_legend_range: "Fläche: wahrscheinliche Spanne",
+    battery_range_hint: "Meist liegt der Akkustand in dieser Spanne",
+    battery_probability: "{percent} wahrscheinlich",
     battery_not_found: "Keine Akkuprognose eingerichtet. Sie lässt sich unter „Konfigurieren“ der Integration einrichten.",
     battery_unavailable: "Akkustand oder Kapazität sind gerade unbekannt.",
     charge: "Laden",
@@ -146,6 +149,9 @@ const TEXTS = {
     battery_soc: "State of charge",
     battery_soc_at: "State of charge at {time}",
     battery_legend: "Line: forecast · bars: measured",
+    battery_legend_range: "Area: likely range",
+    battery_range_hint: "The state of charge is mostly within this range",
+    battery_probability: "{percent} likely",
     battery_not_found: "No battery forecast set up. It can be added under “Configure” of the integration.",
     battery_unavailable: "State of charge or capacity are unknown right now.",
     charge: "Charge",
@@ -441,6 +447,18 @@ class AiEnergyForecastCard extends HTMLElement {
     return `${this._format(low, 1)}–${this._format(high, 1)} kWh`;
   }
 
+  /** Likely range of a state of charge, empty while it is unknown. */
+  _socRange({ low_soc: low, high_soc: high } = {}) {
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return "";
+    return `${this._format(low, 0)}–${this._format(high, 0)} %`;
+  }
+
+  /** How likely the battery becomes full or empty by tomorrow night. */
+  _probability(t, state) {
+    const value = state?.attributes?.probability;
+    return Number.isFinite(value) ? fill(t.battery_probability, { percent: this._percent(value) }) : "";
+  }
+
   _percent(value) {
     return value === null || value === undefined ? "–" : `${this._format(value, 0)} %`;
   }
@@ -625,20 +643,30 @@ class AiEnergyForecastCard extends HTMLElement {
   }
 
   _batteryHtml(t, battery) {
+    const hasRange = this._socRange(battery.next?.attributes) !== "";
     const head = `
       <div class="section-head">
         <div class="section-title">${escapeHtml(t.battery)}</div>
-        ${battery.found ? `<div class="legend"><span>${escapeHtml(t.battery_legend)}</span></div>` : ""}
+        ${
+          battery.found
+            ? `<div class="legend"><span>${escapeHtml(t.battery_legend)}</span>
+                ${hasRange ? `<span title="${escapeHtml(t.battery_range_hint)}">${escapeHtml(t.battery_legend_range)}</span>` : ""}</div>`
+            : ""
+        }
       </div>`;
     if (!battery.found) return `${head}<p class="message small">${escapeHtml(t.battery_not_found)}</p>`;
     if (!battery.next || numeric(battery.next.state) === null) {
       return `${head}<p class="message small">${escapeHtml(t.battery_unavailable)}</p>`;
     }
     const figures = [
-      [t.battery_next_hour, this._percent(numeric(battery.next.state))],
-      [t.battery_midnight, this._percent(numeric(battery.midnight?.state))],
-      [t.battery_full_at, this._time(battery.full)],
-      [t.battery_empty_at, this._time(battery.empty)],
+      [t.battery_next_hour, this._percent(numeric(battery.next.state)), this._socRange(battery.next.attributes)],
+      [
+        t.battery_midnight,
+        this._percent(numeric(battery.midnight?.state)),
+        this._socRange(battery.midnight?.attributes),
+      ],
+      [t.battery_full_at, this._time(battery.full), this._probability(t, battery.full)],
+      [t.battery_empty_at, this._time(battery.empty), this._probability(t, battery.empty)],
     ];
     if (this._showTomorrow) {
       figures.push(
@@ -647,7 +675,7 @@ class AiEnergyForecastCard extends HTMLElement {
       );
     }
     const cells = figures
-      .map(([label, value]) => `<div><div class="label">${escapeHtml(label)}</div>${this._cell(value)}</div>`)
+      .map(([label, value, sub]) => `<div><div class="label">${escapeHtml(label)}</div>${this._cell(value, sub)}</div>`)
       .join("");
     return `${head}<div class="figures">${cells}</div><div class="chart battery"></div>`;
   }
@@ -927,6 +955,17 @@ class AiEnergyForecastCard extends HTMLElement {
       ariaLabel: t.battery_soc,
     });
     const { root, x, y, slotW, pad, plotH } = frame;
+    // Start line and range where the measurement ends.
+    const last = actual[actual.length - 1];
+    const joined = last && forecast.length && index.get(forecast[0].start) === index.get(last.start) + 1;
+    const joint = joined ? [`${x(index.get(forecast[0].start))},${y(last.soc)}`] : [];
+    const ranged = forecast.filter((h) => this._socRange(h) !== "");
+    if (ranged.length) {
+      const edge = (key) => ranged.map((h) => `${x(index.get(h.start) + 1)},${y(h[key])}`);
+      root.append(
+        svg("polygon", { class: "range battery", points: [...joint, ...edge("high_soc"), ...edge("low_soc").reverse()].join(" ") }),
+      );
+    }
     const barW = Math.max(1, slotW - 2);
     for (const h of actual) {
       const top = y(h.soc);
@@ -937,12 +976,7 @@ class AiEnergyForecastCard extends HTMLElement {
         }),
       );
     }
-    const points = forecast.map((h) => `${x(index.get(h.start) + 1)},${y(h.soc)}`);
-    // Start the line where the measurement ends.
-    const last = actual[actual.length - 1];
-    if (last && forecast.length && index.get(forecast[0].start) === index.get(last.start) + 1) {
-      points.unshift(`${x(index.get(forecast[0].start))},${y(last.soc)}`);
-    }
+    const points = [...joint, ...forecast.map((h) => `${x(index.get(h.start) + 1)},${y(h.soc)}`)];
     root.append(svg("polyline", { class: "line battery", points: points.join(" ") }));
     this._timeAxis(t, frame, hours);
 
@@ -978,7 +1012,9 @@ class AiEnergyForecastCard extends HTMLElement {
         ${
           planned
             ? `<div><i class="dot battery"></i>${escapeHtml(t.forecast)} ${escapeHtml(end)}
-                <b>${this._percent(planned.soc)}</b></div>${flows}`
+                <b>${this._percent(planned.soc)}</b>${
+                  this._socRange(planned) ? ` (${this._socRange(planned)})` : ""
+                }</div>${flows}`
             : ""
         }`;
     });
@@ -1075,7 +1111,7 @@ const STYLES = `
   .table .label { font-size: 0.8rem; color: var(--secondary-text-color); }
   .table .value { font-size: 1.5rem; font-weight: 500; color: var(--primary-text-color); line-height: 1.3; white-space: nowrap; }
   .table .unit { font-size: 0.8rem; font-weight: 400; color: var(--secondary-text-color); margin-left: 3px; }
-  .table .sub { font-size: 0.75rem; color: var(--secondary-text-color); }
+  .figures .sub, .table .sub { font-size: 0.75rem; color: var(--secondary-text-color); }
   .row-head { font-size: 0.85rem; color: var(--primary-text-color); padding-top: 0.45rem; white-space: nowrap; }
   .section-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 16px; }
   .section-title { font-size: 0.9rem; font-weight: 500; color: var(--primary-text-color); }
@@ -1097,6 +1133,7 @@ const STYLES = `
   .bar.measured { opacity: 0.45; }
   .range { opacity: 0.16; }
   .range.pv { fill: var(--aef-pv); }
+  .range.battery { fill: var(--aef-battery); }
   .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .line.pv { stroke: var(--aef-pv); }
   .line.consumption { stroke: var(--aef-consumption); }
