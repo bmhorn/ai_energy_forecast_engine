@@ -8,8 +8,9 @@ from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
@@ -73,6 +74,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ForecastConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if hass.state is not CoreState.running:
+
+        @callback
+        def _refresh(hass: HomeAssistant) -> None:
+            """Update again once the entities of other integrations are ready."""
+            entry.async_create_task(hass, coordinator.async_refresh())
+
+        entry.async_on_unload(async_at_started(hass, _refresh))
     return True
 
 

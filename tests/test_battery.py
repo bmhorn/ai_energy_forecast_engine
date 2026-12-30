@@ -46,8 +46,8 @@ from custom_components.ai_energy_forecast_engine.coordinator import (
     energy_in_wh,
 )
 from homeassistant import config_entries
-from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, State
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_UNAVAILABLE
+from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 
@@ -557,13 +557,8 @@ async def test_battery_settings_release_limit_and_learning(hass: HomeAssistant) 
         assert (settings.direct_share, settings.idle_loss_w) == expected
     # Without a valid entity, the state is derived from the battery meters.
     coordinator.stored["battery"] = learned | {"release_soc": 45}
-    for released in (True, False):
-        with patch(
-            "custom_components.ai_energy_forecast_engine.coordinator.is_released",
-            return_value=released,
-        ):
-            await coordinator._async_update_release(NOW)
-        assert coordinator.battery_release() == (None, True)  # no meters
+    await coordinator._async_update_release(NOW)
+    assert coordinator.battery_release() == (None, True)  # no meters
     hass.states.async_set(RELEASE, "off")
     assert coordinator.battery_release() == (41, False)
     # Implausible results are ignored.
@@ -664,6 +659,43 @@ async def test_battery_sensors(
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert _state(hass, entry, "empty_at").state == "2026-06-15T10:30:00+00:00"
+
+
+@pytest.mark.usefixtures("berlin", "mock_energy_history", "battery_states")
+async def test_updates_once_the_battery_is_available_after_startup(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """At startup, the battery's integration may be ready after this one."""
+    freezer.move_to(NOW)
+    for entity_id in (SOC, CAPACITY, MIN_SOC, MAX_SOC):
+        hass.states.async_set(entity_id, STATE_UNAVAILABLE)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            **BOTH,
+            CONF_BATTERY_SOC_ENTITY: SOC,
+            CONF_BATTERY_CAPACITY_ENTITY: CAPACITY,
+            CONF_BATTERY_MIN_SOC_ENTITY: MIN_SOC,
+            CONF_BATTERY_MAX_SOC_ENTITY: MAX_SOC,
+        },
+    )
+    entry.add_to_hass(hass)
+    hass.set_state(CoreState.not_running)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, entry, "soc_next_hour").state == STATE_UNAVAILABLE
+    entry.runtime_data.stored["battery"] = {"release_pending": True}
+
+    hass.states.async_set(SOC, "50", {"unit_of_measurement": "%"})
+    hass.states.async_set(CAPACITY, "10", {"unit_of_measurement": "kWh"})
+    hass.states.async_set(MIN_SOC, "10", {"unit_of_measurement": "%"})
+    hass.states.async_set(MAX_SOC, "90", {"unit_of_measurement": "%"})
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert 10 <= float(_state(hass, entry, "soc_next_hour").state) <= 90
+    # Trained again with the minimum state of charge; there are no meters.
+    assert entry.runtime_data.stored["battery"] is None
 
 
 @pytest.mark.usefixtures("berlin", "mock_energy_history", "battery_states")

@@ -27,6 +27,7 @@ from custom_components.ai_energy_forecast_engine.coordinator import (
 )
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder.statistics import async_import_statistics
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 
 from .conftest import PV_ENTITY
@@ -230,3 +231,22 @@ async def test_battery_is_learned_from_statistics(hass: HomeAssistant) -> None:
     for hour, released in ((10, True), (23, False)):
         await coordinator._async_update_release(end - timedelta(hours=24 - hour))
         assert coordinator.battery_release() == (65, released), hour
+
+    # At startup the minimum may not be available yet: nothing is learned from
+    # a wrong one, and the training is repeated once it is known.
+    hass.states.async_set("number.min_soc", STATE_UNAVAILABLE)
+    assert coordinator.battery_release() == (None, True)
+    learned = await coordinator._async_learn_battery(START, end, {})
+    assert (learned["release_soc"], learned["release_pending"]) == (None, True)
+    coordinator.stored |= {
+        "battery": learned,
+        "models": {key: {"kind": "profile"} for key in coordinator.targets},
+        "trained_config": coordinator.training_config,
+        "trained_at": end.isoformat(),
+    }
+    assert not coordinator._needs_training(end)
+    hass.states.async_set("number.min_soc", "20")
+    assert coordinator.battery_release() == (65, False)
+    assert coordinator._needs_training(end)
+    learned = await coordinator._async_learn_battery(START, end, {})
+    assert learned["release_pending"] is False

@@ -343,7 +343,10 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         self._day_off_cache: dict[date, bool] = {}
         self._weather_source: str | None = None
         self._open_meteo_failed = False
-        self._battery_released = True
+        # State of charge and discharge of the last days, for the release.
+        self._release_history: tuple[
+            dict[datetime, tuple[float, float]], dict[datetime, float]
+        ] = ({}, {})
 
     # ------------------------------------------------------------------ #
     # Configuration
@@ -453,6 +456,17 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             return None
         return self.config.get(CONF_BATTERY_SOC_ENTITY) or None
 
+    def _known_min_soc(self) -> float | None:
+        """Return the minimum state of charge (%), None while it is unavailable.
+
+        At startup, the entity may not be available yet. Taking 0 % instead
+        would teach a wrong discharge release.
+        """
+        entity_id = self.config.get(CONF_BATTERY_MIN_SOC_ENTITY)
+        if entity_id and state_value(self.hass.states.get(entity_id)) is None:
+            return None
+        return self._battery_soc_limits()[0]
+
     def _battery_soc_limits(self) -> tuple[float, float]:
         """Return the minimum and maximum state of charge (%)."""
         limits = []
@@ -489,8 +503,10 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             state = self.hass.states.get(entity_id)
             if state is not None and state.state in (STATE_ON, STATE_OFF):
                 return threshold, state.state == STATE_ON
-        if threshold and self.battery_meters:
-            return threshold, self._battery_released
+        min_soc = self._known_min_soc()
+        if threshold and self.battery_meters and min_soc is not None:
+            soc, discharged = self._release_history
+            return threshold, is_released(soc, discharged, threshold, min_soc)
         # The usual discharge on demand.
         return None, True
 
@@ -834,6 +850,9 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             return True
         if self.stored.get("trained_config") != self.training_config:
             return True
+        battery = self.stored.get("battery") or {}
+        if battery.get("release_pending") and self._known_min_soc() is not None:
+            return True
         trained_at = dt_util.parse_datetime(self.stored.get("trained_at") or "")
         return trained_at is None or now - trained_at >= RETRAIN_INTERVAL
 
@@ -915,17 +934,22 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
             exported=energy[export] if export else {},
         )
         pv = energies.get(TARGET_PV, {})
-        release_soc = learn_release(
-            soc,
-            energy[discharge],
-            {
-                hour: value - pv[hour]
-                for hour, value in energies.get(TARGET_CONSUMPTION, {}).items()
-                if hour in pv
-            },
-            self._battery_soc_limits()[0],
-        )
+        min_soc = self._known_min_soc()
+        release_soc = None
+        if min_soc is not None:
+            release_soc = learn_release(
+                soc,
+                energy[discharge],
+                {
+                    hour: value - pv[hour]
+                    for hour, value in energies.get(TARGET_CONSUMPTION, {}).items()
+                    if hour in pv
+                },
+                min_soc,
+            )
         return {
+            # Train again as soon as the minimum state of charge is known.
+            "release_pending": min_soc is None,
             "release_soc": None if release_soc is None else round(release_soc),
             "capacity_wh": round(learned.capacity_wh),
             "efficiency": round(learned.efficiency, 3),
@@ -957,17 +981,14 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         }
 
     async def _async_update_release(self, now: datetime) -> None:
-        """Derive from the last days whether the discharge is released."""
-        release_soc = self._release_soc()
-        if not release_soc or not (meters := self.battery_meters):
+        """Fetch the last days, which show whether the discharge is released."""
+        if not self._release_soc() or not (meters := self.battery_meters):
             return
         soc_entity, _, discharge = meters
         start = floor_hour(now) - timedelta(days=RELEASE_LOOKBACK_DAYS)
-        self._battery_released = is_released(
+        self._release_history = (
             await self._async_soc_statistics(soc_entity, start, now),
             await self._async_energy_history(discharge, start, now),
-            release_soc,
-            self._battery_soc_limits()[0],
         )
 
     def _update_limit_issue(self) -> None:
