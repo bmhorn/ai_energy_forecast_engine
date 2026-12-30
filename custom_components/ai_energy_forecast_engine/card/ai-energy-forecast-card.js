@@ -294,7 +294,8 @@ class AiEnergyForecastCard extends HTMLElement {
   }
 
   getGridOptions() {
-    return { columns: 12, min_columns: 6, rows: "auto" };
+    // As wide as the section, also if it spans several columns.
+    return { columns: "full", min_columns: 6, rows: "auto" };
   }
 
   connectedCallback() {
