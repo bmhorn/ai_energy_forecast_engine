@@ -10,6 +10,12 @@ GitHub, which HACS shows in Home Assistant.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-30
+
+### Changed
+
+- Improve when the battery is forecast to become full or empty
+
 ## [0.8.0] - 2026-12-30
 
 ### Added
@@ -135,7 +141,8 @@ GitHub, which HACS shows in Home Assistant.
   - Storage version 1.2 with migration from 1.1.
   - Tests against the real recorder, coverage gate (90 %) in CI.
 
-[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.3...v0.7.4
