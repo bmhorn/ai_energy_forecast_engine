@@ -140,22 +140,30 @@ Integration beide Werte täglich aus den Messdaten. Weicht die gelernte
 Kapazität um mehr als die Hälfte von der eingetragenen ab, gelten weiter die
 Startwerte.
 
-Aus denselben Daten lernt die Integration zwei weitere Werte:
+Aus denselben Daten lernt die Integration weitere Werte:
 
 - **Verlust im Stillstand:** Selbstentladung und Eigenverbrauch der Elektronik,
   solange der Akku weder lädt noch entlädt.
 - **Direktverbrauch:** welcher Teil des PV-Stroms wirklich sofort im Haus
   verbraucht wird. Das ist weniger, als Stundenwerte vermuten lassen, weil
   Wolken und Geräte innerhalb der Stunde wechseln. Der Rest lädt den Akku.
+- **Entladefreigabe:** ab welchem Ladestand eine Regelung das Entladen erlaubt.
 
 Die gelernten Werte stehen in der Diagnosedatei unter `learned_battery`.
 
 **Entladefreigabe:** Manche Regelungen zur Nulleinspeisung entladen den Akku
 in Zyklen: Er wird erst ab einem bestimmten Ladestand freigegeben und danach
-bis zum minimalen Ladestand entladen. Ohne diese Angabe nimmt die Simulation
-an, dass der Akku jederzeit entladen wird. Bei der
+bis zum minimalen Ladestand entladen. Ohne Freigabe nimmt die Simulation
+an, dass der Akku jederzeit entladen wird.
+
+Mit den Sensoren für Batterie-Ladung und -Entladung erkennt die Integration
+das selbst: Hat der Akku nach dem Leerwerden mehrfach trotz Strombedarf nicht
+entladen, lernt sie den Ladestand, ab dem er es wieder tut. Ob er gerade
+freigegeben ist, leitet sie stündlich aus Ladestand und Entladung ab. Die
+Felder *Entladefreigabe* brauchst du dann nicht; sind sie ausgefüllt, haben sie
+Vorrang. Bei der
 [Solakon ONE Nulleinspeisung](https://github.com/D4nte85/Solakon-One-Nulleinspeisung-integration)
-ist das der Sensor *Zyklus aktiv*.
+ist der passende Sensor dafür *Zyklus aktiv*.
 
 Der Akkustand wird simuliert: Stunde für Stunde lädt der
 PV-Überschuss ihn auf, der Fehlbetrag entlädt ihn, jeweils innerhalb von

@@ -11,11 +11,12 @@ an AC output limit shared by PV and battery (PV beyond it can still charge the
 battery), and a discharge cycle that starts only above a certain state of
 charge and ends at the minimum.
 
-Three things are learned from measurements: how much energy the battery really
+Four things are learned from measurements: how much energy the battery really
 takes and delivers per percent of its state of charge (``learn_battery``), how
-much charge it loses at rest (``learn_idle_loss``) and how much of the PV
-energy that could cover the consumption really does (``learn_direct_share``).
-The latter is less than hourly means suggest, because clouds and appliances
+much charge it loses at rest (``learn_idle_loss``), from which state of charge
+on a controller releases the discharge (``learn_release``) and how much of the
+PV energy that could cover the consumption really does
+(``learn_direct_share``). The latter is less than hourly means suggest, because clouds and appliances
 change within the hour: a kettle draws from the grid or the battery, and the
 rest of the time the PV surplus charges the battery.
 """
@@ -42,6 +43,15 @@ MIN_IDLE_HOURS = 100
 MIN_DIRECT_PV_WH = 20.0
 MAX_DIRECT_SOC = 95.0
 MIN_DIRECT_HOURS = 100
+# Learning the discharge release: a battery counts as empty up to this many
+# percent above the minimum. It is only locked if it kept its charge although
+# the house needed energy, and only if that happened often enough.
+EMPTY_MARGIN = 1.0
+MIN_DISCHARGE_WH = 20.0
+MIN_LOCKED_DEMAND_WH = 50.0
+MIN_LOCKED_SOC_ABOVE_EMPTY = 4.0
+MIN_LOCKED_HOURS = 20
+MIN_RELEASES = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +204,75 @@ def learn_idle_loss(
             finish()
     finish()
     return max(0.0, lost / total) if total >= MIN_IDLE_HOURS else None
+
+
+def _empty_soc(soc: Mapping[datetime, tuple[float, float]], min_soc: float) -> float:
+    """Return up to which state of charge (%) the battery counts as empty."""
+    return max(min_soc, min(mean for mean, _ in soc.values())) + EMPTY_MARGIN
+
+
+def learn_release(
+    soc: Mapping[datetime, tuple[float, float]],
+    discharged: Mapping[datetime, float],
+    demand: Mapping[datetime, float],
+    min_soc: float,
+) -> float | None:
+    """Return the state of charge (%) from which on the discharge is released.
+
+    ``soc`` holds mean and maximum of each hour, ``demand`` the consumption
+    (Wh) that PV did not cover. After it was empty, the battery discharges
+    again once it has reached the threshold and the house needs energy, so the
+    lowest of these peaks is the threshold. The second lowest is used, because
+    a single discharge may have other reasons.
+    None if the battery always discharges on demand.
+    """
+    if not soc:
+        return None
+    empty = _empty_soc(soc, min_soc)
+    peaks: list[float] = []
+    locked = 0
+    peak: float | None = None
+    for hour, (mean, highest) in sorted(soc.items()):
+        if hour not in discharged:
+            continue
+        if mean <= empty:
+            peak = 0.0
+        elif peak is not None:
+            peak = max(peak, highest)
+            if discharged[hour] >= MIN_DISCHARGE_WH:
+                peaks.append(peak)
+                peak = None
+            elif (
+                demand.get(hour, 0.0) >= MIN_LOCKED_DEMAND_WH
+                and mean >= empty + MIN_LOCKED_SOC_ABOVE_EMPTY
+            ):
+                locked += 1
+    if len(peaks) < MIN_RELEASES or locked < MIN_LOCKED_HOURS:
+        return None
+    return sorted(peaks)[1]
+
+
+def is_released(
+    soc: Mapping[datetime, tuple[float, float]],
+    discharged: Mapping[datetime, float],
+    release_soc: float,
+    min_soc: float,
+) -> bool:
+    """Return whether the discharge is released after the given hours.
+
+    Released from the threshold (or the first discharge) on until empty.
+    """
+    released = True
+    if not soc:
+        return released
+    # Not the observed minimum: a locked battery may never have been empty.
+    empty = min_soc + EMPTY_MARGIN
+    for hour, (mean, highest) in sorted(soc.items()):
+        if mean <= empty:
+            released = False
+        elif highest >= release_soc or discharged.get(hour, 0.0) >= MIN_DISCHARGE_WH:
+            released = True
+    return released
 
 
 def learn_direct_share(

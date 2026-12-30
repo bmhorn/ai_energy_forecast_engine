@@ -13,6 +13,7 @@ from custom_components.ai_energy_forecast_engine.const import (
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CHARGE_ENTITY,
     CONF_BATTERY_DISCHARGE_ENTITY,
+    CONF_BATTERY_MIN_SOC_ENTITY,
     CONF_BATTERY_SOC_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_PV_ENTITY,
@@ -210,3 +211,14 @@ async def test_battery_is_learned_from_statistics(hass: HomeAssistant) -> None:
     # A rest of six hours a day is not long enough in total; no PV data at all.
     assert learned["idle_loss_percent_per_hour"] == pytest.approx(0, abs=0.01)
     assert learned["direct_share"] is None
+    # Always discharged on demand.
+    assert learned["release_soc"] is None
+
+    # Charged to 80 % in the morning, empty at the minimum in the evening.
+    data[CONF_BATTERY_MIN_SOC_ENTITY] = "number.min_soc"
+    hass.states.async_set("number.min_soc", "20")
+    coordinator = _coordinator(hass, data)
+    coordinator.stored["battery"] = learned | {"release_soc": 60}
+    for hour, released in ((10, True), (23, False)):
+        await coordinator._async_update_release(end - timedelta(hours=24 - hour))
+        assert coordinator.battery_release() == (60, released), hour

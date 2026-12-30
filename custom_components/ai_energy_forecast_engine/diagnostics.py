@@ -47,6 +47,7 @@ async def async_get_config_entry_diagnostics(
             "standard_mae_wh": round(standard / days, 1) if days else None,
         },
         "learned_battery": stored.get("battery"),
+        "battery_release": coordinator.battery_release(),
         "intraday_factor": data.intraday_factor if data else None,
         "weather_log_hours": len(stored.get("weather", {})),
         "weather_forecast_available": data.weather_available if data else None,

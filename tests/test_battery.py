@@ -16,9 +16,11 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.ai_energy_forecast_engine.battery import (
     BatterySettings,
+    is_released,
     learn_battery,
     learn_direct_share,
     learn_idle_loss,
+    learn_release,
     simulate,
 )
 from custom_components.ai_energy_forecast_engine.const import (
@@ -375,6 +377,53 @@ def test_learn_idle_loss() -> None:
     assert learn_idle_loss(gaps, charged, idle) is None
 
 
+def _release_history(threshold: float, days: int = 30):
+    """Battery that charges by day, more on some days than on others."""
+    soc, discharged = {}, {}
+    level, released = 10.0, False
+    for i in range(days * 24):
+        hour = START + timedelta(hours=i)
+        before = level
+        if i % 24 < 8:
+            level += 1 + (i // 24) % 4
+        elif released:
+            level = max(10.0, level - 5)
+        released = level > 10 and (released or level >= threshold)
+        soc[hour] = ((before + level) / 2, max(before, level))
+        discharged[hour] = max(0.0, before - level) * 40
+    # While the battery charges, PV covers the consumption.
+    demand = {h: 0.0 if i % 24 < 8 else 200.0 for i, h in enumerate(soc)}
+    return soc, discharged, demand
+
+
+def test_learn_release() -> None:
+    soc, discharged, demand = _release_history(41)
+    assert learn_release(soc, discharged, demand, 10) == pytest.approx(41, abs=4)
+    # Without demand, a battery at rest is not locked.
+    assert learn_release(soc, discharged, {}, 10) is None
+    assert learn_release({}, {}, {}, 10) is None
+    # Discharges whenever there is demand.
+    assert learn_release(*_release_history(0), 10) is None
+
+
+def test_is_released() -> None:
+    def run(*levels: tuple[float, float]) -> bool:
+        hours = [START + timedelta(hours=i) for i in range(len(levels))]
+        return is_released(
+            {h: (soc, soc) for h, (soc, _) in zip(hours, levels, strict=True)},
+            {h: wh for h, (_, wh) in zip(hours, levels, strict=True)},
+            41,
+            10,
+        )
+
+    assert run() is True
+    assert run((30, 0)) is True  # nothing known, the usual discharge on demand
+    assert run((10, 0), (30, 0)) is False
+    assert run((10, 0), (41, 0), (30, 0)) is True
+    assert run((10, 0), (30, 100), (25, 0)) is True
+    assert run((10, 0), (41, 0), (30, 300), (10, 300)) is False
+
+
 def test_learn_direct_share() -> None:
     hours = [START + timedelta(hours=i) for i in range(200)]
     soc = dict.fromkeys(hours, 50.0)
@@ -478,6 +527,17 @@ async def test_battery_settings_release_limit_and_learning(hass: HomeAssistant) 
         coordinator.stored["battery"] = learned | changes
         settings = coordinator.battery_settings()
         assert (settings.direct_share, settings.idle_loss_w) == expected
+    # Without a valid entity, the learned release applies.
+    coordinator.stored["battery"] = learned | {"release_soc": 45}
+    for released in (True, False):
+        with patch(
+            "custom_components.ai_energy_forecast_engine.coordinator.is_released",
+            return_value=released,
+        ):
+            await coordinator._async_update_release(NOW)
+        assert coordinator.battery_release() == (45, True)  # no meters
+    hass.states.async_set(RELEASE, "off")
+    assert coordinator.battery_release() == (41, False)
     # Implausible results are ignored.
     coordinator.stored["battery"] = {"capacity_wh": 800, "efficiency": 0.85}
     assert coordinator.battery_settings().capacity_wh == 10000

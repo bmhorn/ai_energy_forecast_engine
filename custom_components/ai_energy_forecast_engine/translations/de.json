@@ -59,7 +59,7 @@
               "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %). Startwert, bis er aus den Messwerten gelernt ist.",
               "ac_limit_w": "Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. Überschüssige PV-Leistung lädt trotzdem den Akku. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
               "ac_limit_entity": "Optional: Entität mit der aktuellen AC-Ausgangsleistungsgrenze (W oder kW; ohne Einheit gilt W).",
-              "battery_release_entity": "Optional, für Regelungen mit Entladezyklus: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
+              "battery_release_entity": "Optional, für Regelungen mit Entladezyklus. Mit Sensoren für Batterie-Ladung und -Entladung wird die Freigabe automatisch erkannt, dann ist hier nichts nötig. Sonst: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
               "battery_release_soc": "Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität für die Entladefreigabe."
             }
           },
@@ -166,7 +166,7 @@
               "battery_efficiency": "Optional: Wirkungsgrad für Laden und Entladen zusammen (Standard 90 %). Startwert, bis er aus den Messwerten gelernt ist.",
               "ac_limit_w": "Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. Überschüssige PV-Leistung lädt trotzdem den Akku. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
               "ac_limit_entity": "Optional: Entität mit der aktuellen AC-Ausgangsleistungsgrenze (W oder kW; ohne Einheit gilt W).",
-              "battery_release_entity": "Optional, für Regelungen mit Entladezyklus: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
+              "battery_release_entity": "Optional, für Regelungen mit Entladezyklus. Mit Sensoren für Batterie-Ladung und -Entladung wird die Freigabe automatisch erkannt, dann ist hier nichts nötig. Sonst: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
               "battery_release_soc": "Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität für die Entladefreigabe."
             }
           },

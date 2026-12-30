@@ -59,7 +59,7 @@
               "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %). Starting value until it is learned from measurements.",
               "ac_limit_w": "Optional, for hybrid inverters: highest power that PV and battery together deliver to the house. PV power beyond it still charges the battery. If an entity is set as well, this value is the fallback.",
               "ac_limit_entity": "Optional: entity with the current AC output power limit (W or kW; without a unit, W is assumed).",
-              "battery_release_entity": "Optional, for controllers with a discharge cycle: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
+              "battery_release_entity": "Optional, for controllers with a discharge cycle. With sensors for battery charge and discharge, the release is detected automatically and nothing is needed here. Otherwise: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
               "battery_release_soc": "State of charge in % from which the controller releases the discharge. Only together with the discharge release entity."
             }
           },
@@ -166,7 +166,7 @@
               "battery_efficiency": "Optional: round-trip efficiency of charging and discharging (default 90 %). Starting value until it is learned from measurements.",
               "ac_limit_w": "Optional, for hybrid inverters: highest power that PV and battery together deliver to the house. PV power beyond it still charges the battery. If an entity is set as well, this value is the fallback.",
               "ac_limit_entity": "Optional: entity with the current AC output power limit (W or kW; without a unit, W is assumed).",
-              "battery_release_entity": "Optional, for controllers with a discharge cycle: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
+              "battery_release_entity": "Optional, for controllers with a discharge cycle. With sensors for battery charge and discharge, the release is detected automatically and nothing is needed here. Otherwise: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
               "battery_release_soc": "State of charge in % from which the controller releases the discharge. Only together with the discharge release entity."
             }
           },

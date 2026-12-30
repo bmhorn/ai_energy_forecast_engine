@@ -54,10 +54,12 @@ LEARNED_PEAK_MARGIN = 1.15
 # Learned battery values must be within this range of the configured capacity.
 LEARNED_CAPACITY_RANGE = (0.5, 1.5)
 MIN_LEARNED_EFFICIENCY = 0.5
+# How far to look back for the last time the battery was empty.
+RELEASE_LOOKBACK_DAYS = 14
 # More than this is not a loss at rest but a wrong sensor (% per hour).
 MAX_LEARNED_IDLE_LOSS = 1.0
 # Raise to retrain stored models after an update that changes the training.
-TRAINING_VERSION = 4
+TRAINING_VERSION = 5
 
 STORAGE_VERSION = 1
 # 1.2: accuracy entries gained "wape_percent"; models record their config.
