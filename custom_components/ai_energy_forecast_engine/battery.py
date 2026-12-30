@@ -56,6 +56,9 @@ MIN_RELEASES = 5
 # is at least this much wider than the simulations on each side.
 MIN_SCENARIOS = 14
 RANGE_MARGIN = 1.0
+# Below this probability, no time is given for becoming full or empty: in
+# tests with real data, only about half of the less likely cases came true.
+MIN_PROBABILITY = 0.8
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,7 +422,7 @@ def simulate_scenarios(
     Small errors of the forecasts can decide whether the battery reaches the
     release or becomes empty. The median of the scenarios is therefore closer
     to the measurements than one simulation of the most likely values. Becoming
-    full or empty is only forecast if it happens in at least half of them.
+    full or empty is only forecast if it happens in most of them.
     None if there are too few scenarios.
     """
     if len(scenarios) < MIN_SCENARIOS:
@@ -465,6 +468,6 @@ def _likely_time(
     known = sorted(time for time in times if time is not None)
     if known and known[0] <= now:  # already the case, in all scenarios
         return now, 1.0
-    likely = 2 * len(known) >= len(times)
     probability = (len(known) + 1) / (len(times) + 2)
+    likely = round(probability, 2) >= MIN_PROBABILITY  # as it is shown
     return (known[len(known) // 2] if likely else None), probability

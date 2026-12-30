@@ -165,7 +165,7 @@ wie an den vergangenen Tagen. Daraus ergeben sich:
 - **Akkustand:** der mittlere Verlauf und die wahrscheinliche Spanne. Etwa 8 von
   10 Fällen sollen darin liegen.
 - **Voll um und leer um:** die Uhrzeit und wie wahrscheinlich es heute oder
-  morgen dazu kommt. Unter 50 % bleibt die Uhrzeit unbekannt.
+  morgen dazu kommt. Unter 80 % bleibt die Uhrzeit unbekannt.
 
 Dafür braucht die Integration etwa vier Wochen Messwerte und Open-Meteo. Bis
 dahin zeigt sie den Verlauf ohne Spanne und Wahrscheinlichkeit.

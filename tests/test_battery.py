@@ -223,7 +223,7 @@ def test_simulate_scenarios() -> None:
     assert last.low_soc == pytest.approx(9)
     assert last.high_soc > 40
     assert forecast.empty_probability == pytest.approx(12 / 23)
-    assert START + timedelta(hours=2) < forecast.empty_at <= START + timedelta(hours=4)
+    assert forecast.empty_at is None  # not likely enough for a time
     # Never full, but a few days are no proof that it cannot happen.
     assert forecast.full_at is None
     assert forecast.full_probability == pytest.approx(1 / 23)
@@ -232,6 +232,11 @@ def test_simulate_scenarios() -> None:
     unlikely = run([2000.0] * 5 + [100.0] * 15)
     assert unlikely.empty_at is None
     assert unlikely.empty_probability == pytest.approx(6 / 22)
+
+    # 17 of 20 are empty after two hours.
+    likely = run([2000.0] * 17 + [100.0] * 3)
+    assert likely.empty_at == START + timedelta(hours=2)
+    assert likely.empty_probability == pytest.approx(18 / 22)
 
     # Empty right now is certain.
     empty = run([500.0] * 20, soc=10)
