@@ -10,6 +10,13 @@ GitHub, which HACS shows in Home Assistant.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### Added
+
+- Add a likely range and probabilities to the battery forecast
+- Add the consumption forecast to the battery chart of the card
+
 ## [0.7.5] - 2026-12-30
 
 ### Changed
@@ -128,7 +135,8 @@ GitHub, which HACS shows in Home Assistant.
   - Storage version 1.2 with migration from 1.1.
   - Tests against the real recorder, coverage gate (90 %) in CI.
 
-[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/bmhorn/ai_energy_forecast_engine/compare/v0.7.2...v0.7.3
