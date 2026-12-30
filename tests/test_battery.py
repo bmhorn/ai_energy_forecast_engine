@@ -28,6 +28,8 @@ from custom_components.ai_energy_forecast_engine.const import (
     CONF_AC_LIMIT_ENTITY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CAPACITY_ENTITY,
+    CONF_BATTERY_CHARGE_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENTITY,
     CONF_BATTERY_EFFICIENCY,
     CONF_BATTERY_MAX_SOC_ENTITY,
     CONF_BATTERY_MIN_SOC_ENTITY,
@@ -327,6 +329,32 @@ async def test_config_flow_battery(
         assert result["errors"] == {"base": error}
 
 
+@pytest.mark.usefixtures("battery_states")
+async def test_config_flow_release_soc_without_entity(hass: HomeAssistant) -> None:
+    """The threshold alone is enough if charge and discharge are measured."""
+    grid = {
+        "grid_import_entity": "sensor.import",
+        CONF_BATTERY_CHARGE_ENTITY: "sensor.charge",
+        CONF_BATTERY_DISCHARGE_ENTITY: "sensor.discharge",
+    }
+    add_energy_states(hass, *grid.values())
+    battery = {**BASE, CONF_BATTERY_RELEASE_SOC: 40}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with patch(
+        "custom_components.ai_energy_forecast_engine.async_setup_entry",
+        return_value=True,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_PV_ENTITY: PV_ENTITY, "grid": grid, "battery": battery}
+            | {"advanced": {}},
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BATTERY_RELEASE_SOC] == 40
+
+
 def test_direct_share_and_idle_loss() -> None:
     """Part of the PV energy charges although the house could use it."""
     settings = BatterySettings(
@@ -489,7 +517,7 @@ async def test_battery_settings_release_limit_and_learning(hass: HomeAssistant) 
             CONF_AC_LIMIT: 1200,
             CONF_AC_LIMIT_ENTITY: "number.ac_limit",
             CONF_BATTERY_RELEASE_ENTITY: RELEASE,
-            CONF_BATTERY_RELEASE_SOC: 41,
+            CONF_BATTERY_RELEASE_SOC: 40,
         },
     )
     entry.add_to_hass(hass)
@@ -527,7 +555,7 @@ async def test_battery_settings_release_limit_and_learning(hass: HomeAssistant) 
         coordinator.stored["battery"] = learned | changes
         settings = coordinator.battery_settings()
         assert (settings.direct_share, settings.idle_loss_w) == expected
-    # Without a valid entity, the learned release applies.
+    # Without a valid entity, the state is derived from the battery meters.
     coordinator.stored["battery"] = learned | {"release_soc": 45}
     for released in (True, False):
         with patch(
@@ -535,7 +563,7 @@ async def test_battery_settings_release_limit_and_learning(hass: HomeAssistant) 
             return_value=released,
         ):
             await coordinator._async_update_release(NOW)
-        assert coordinator.battery_release() == (45, True)  # no meters
+        assert coordinator.battery_release() == (None, True)  # no meters
     hass.states.async_set(RELEASE, "off")
     assert coordinator.battery_release() == (41, False)
     # Implausible results are ignored.

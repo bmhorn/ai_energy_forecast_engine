@@ -47,7 +47,7 @@
               "ac_limit_w": "AC output power (fixed)",
               "ac_limit_entity": "AC output power (entity)",
               "battery_release_entity": "Discharge release",
-              "battery_release_soc": "Discharge release from state of charge"
+              "battery_release_soc": "Discharge release above state of charge"
             },
             "data_description": {
               "battery_soc_entity": "Sensor with the current state of charge in %.",
@@ -60,7 +60,7 @@
               "ac_limit_w": "Optional, for hybrid inverters: highest power that PV and battery together deliver to the house. PV power beyond it still charges the battery. If an entity is set as well, this value is the fallback.",
               "ac_limit_entity": "Optional: entity with the current AC output power limit (W or kW; without a unit, W is assumed).",
               "battery_release_entity": "Optional, for controllers with a discharge cycle. With sensors for battery charge and discharge, the release is detected automatically and nothing is needed here. Otherwise: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
-              "battery_release_soc": "State of charge in % from which the controller releases the discharge. Only together with the discharge release entity."
+              "battery_release_soc": "Optional: state of charge in % above which the controller releases the discharge, the same value as in the controller: 40 means released from 41 % on. Leave empty to learn it from the measurements. Needs the discharge release entity or the sensors for battery charge and discharge."
             }
           },
           "advanced": {
@@ -103,7 +103,7 @@
       "battery_capacity_invalid": "The capacity entity was not found or does not report an energy (Wh or kWh).",
       "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %.",
       "ac_limit_invalid": "The entity for the AC output power was not found or does not report a power (for example W or kW).",
-      "battery_release_incomplete": "The discharge release needs both the entity and the state of charge.",
+      "battery_release_incomplete": "The discharge release needs the state of charge and either the entity or the sensors for battery charge and discharge.",
       "battery_release_invalid": "The entity for the discharge release was not found."
     }
   },
@@ -154,7 +154,7 @@
               "ac_limit_w": "AC output power (fixed)",
               "ac_limit_entity": "AC output power (entity)",
               "battery_release_entity": "Discharge release",
-              "battery_release_soc": "Discharge release from state of charge"
+              "battery_release_soc": "Discharge release above state of charge"
             },
             "data_description": {
               "battery_soc_entity": "Sensor with the current state of charge in %.",
@@ -167,7 +167,7 @@
               "ac_limit_w": "Optional, for hybrid inverters: highest power that PV and battery together deliver to the house. PV power beyond it still charges the battery. If an entity is set as well, this value is the fallback.",
               "ac_limit_entity": "Optional: entity with the current AC output power limit (W or kW; without a unit, W is assumed).",
               "battery_release_entity": "Optional, for controllers with a discharge cycle. With sensors for battery charge and discharge, the release is detected automatically and nothing is needed here. Otherwise: entity that is on while the battery may discharge. While it is off, the simulated battery stays locked until the state of charge for the release is reached. The release ends at the minimum state of charge.",
-              "battery_release_soc": "State of charge in % from which the controller releases the discharge. Only together with the discharge release entity."
+              "battery_release_soc": "Optional: state of charge in % above which the controller releases the discharge, the same value as in the controller: 40 means released from 41 % on. Leave empty to learn it from the measurements. Needs the discharge release entity or the sensors for battery charge and discharge."
             }
           },
           "advanced": {
@@ -210,7 +210,7 @@
       "battery_capacity_invalid": "The capacity entity was not found or does not report an energy (Wh or kWh).",
       "battery_limit_invalid": "The minimum or maximum state-of-charge entity was not found or does not report a value in %.",
       "ac_limit_invalid": "The entity for the AC output power was not found or does not report a power (for example W or kW).",
-      "battery_release_incomplete": "The discharge release needs both the entity and the state of charge.",
+      "battery_release_incomplete": "The discharge release needs the state of charge and either the entity or the sensors for battery charge and discharge.",
       "battery_release_invalid": "The entity for the discharge release was not found."
     }
   },

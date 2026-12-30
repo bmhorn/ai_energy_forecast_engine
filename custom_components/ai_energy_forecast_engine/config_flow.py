@@ -329,7 +329,18 @@ def _validate_battery(
     ):
         return "ac_limit_invalid"
     release = data.get(CONF_BATTERY_RELEASE_ENTITY)
-    if bool(release) != bool(data.get(CONF_BATTERY_RELEASE_SOC)):
+    release_soc = data.get(CONF_BATTERY_RELEASE_SOC)
+    if release and not release_soc:
+        return "battery_release_incomplete"
+    # Without the entity, the state is derived from charge and discharge.
+    if (
+        release_soc
+        and not release
+        and not (
+            data.get(CONF_BATTERY_CHARGE_ENTITY)
+            and data.get(CONF_BATTERY_DISCHARGE_ENTITY)
+        )
+    ):
         return "battery_release_incomplete"
     if release and hass.states.get(release) is None:
         return "battery_release_invalid"

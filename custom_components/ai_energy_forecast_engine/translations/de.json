@@ -47,7 +47,7 @@
               "ac_limit_w": "AC-Ausgangsleistung (fest)",
               "ac_limit_entity": "AC-Ausgangsleistung (Entität)",
               "battery_release_entity": "Entladefreigabe",
-              "battery_release_soc": "Entladefreigabe ab Ladestand"
+              "battery_release_soc": "Entladefreigabe über Ladestand"
             },
             "data_description": {
               "battery_soc_entity": "Sensor mit dem aktuellen Ladestand in %.",
@@ -60,7 +60,7 @@
               "ac_limit_w": "Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. Überschüssige PV-Leistung lädt trotzdem den Akku. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
               "ac_limit_entity": "Optional: Entität mit der aktuellen AC-Ausgangsleistungsgrenze (W oder kW; ohne Einheit gilt W).",
               "battery_release_entity": "Optional, für Regelungen mit Entladezyklus. Mit Sensoren für Batterie-Ladung und -Entladung wird die Freigabe automatisch erkannt, dann ist hier nichts nötig. Sonst: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
-              "battery_release_soc": "Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität für die Entladefreigabe."
+              "battery_release_soc": "Optional: Ladestand in %, über dem die Regelung das Entladen freigibt, also derselbe Wert wie in der Regelung: 40 bedeutet Freigabe ab 41 %. Leer lassen, um ihn aus den Messwerten zu lernen. Benötigt die Entität für die Entladefreigabe oder die Sensoren für Batterie-Ladung und -Entladung."
             }
           },
           "advanced": {
@@ -103,7 +103,7 @@
       "battery_capacity_invalid": "Die Kapazitäts-Entität wurde nicht gefunden oder liefert keine Energie (Wh oder kWh).",
       "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %.",
       "ac_limit_invalid": "Die Entität für die AC-Ausgangsleistung wurde nicht gefunden oder liefert keine Leistung (z. B. W oder kW).",
-      "battery_release_incomplete": "Für die Entladefreigabe werden sowohl die Entität als auch der Ladestand benötigt.",
+      "battery_release_incomplete": "Für die Entladefreigabe wird der Ladestand benötigt und dazu entweder die Entität oder die Sensoren für Batterie-Ladung und -Entladung.",
       "battery_release_invalid": "Die Entität für die Entladefreigabe wurde nicht gefunden."
     }
   },
@@ -154,7 +154,7 @@
               "ac_limit_w": "AC-Ausgangsleistung (fest)",
               "ac_limit_entity": "AC-Ausgangsleistung (Entität)",
               "battery_release_entity": "Entladefreigabe",
-              "battery_release_soc": "Entladefreigabe ab Ladestand"
+              "battery_release_soc": "Entladefreigabe über Ladestand"
             },
             "data_description": {
               "battery_soc_entity": "Sensor mit dem aktuellen Ladestand in %.",
@@ -167,7 +167,7 @@
               "ac_limit_w": "Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. Überschüssige PV-Leistung lädt trotzdem den Akku. Ist zusätzlich eine Entität gesetzt, dient dieser Wert als Rückfallebene.",
               "ac_limit_entity": "Optional: Entität mit der aktuellen AC-Ausgangsleistungsgrenze (W oder kW; ohne Einheit gilt W).",
               "battery_release_entity": "Optional, für Regelungen mit Entladezyklus. Mit Sensoren für Batterie-Ladung und -Entladung wird die Freigabe automatisch erkannt, dann ist hier nichts nötig. Sonst: Entität, die an ist, solange der Akku entladen werden darf. Ist sie aus, bleibt der Akku in der Simulation gesperrt, bis der Ladestand für die Freigabe erreicht ist. Am minimalen Ladestand endet die Freigabe wieder.",
-              "battery_release_soc": "Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität für die Entladefreigabe."
+              "battery_release_soc": "Optional: Ladestand in %, über dem die Regelung das Entladen freigibt, also derselbe Wert wie in der Regelung: 40 bedeutet Freigabe ab 41 %. Leer lassen, um ihn aus den Messwerten zu lernen. Benötigt die Entität für die Entladefreigabe oder die Sensoren für Batterie-Ladung und -Entladung."
             }
           },
           "advanced": {
@@ -210,7 +210,7 @@
       "battery_capacity_invalid": "Die Kapazitäts-Entität wurde nicht gefunden oder liefert keine Energie (Wh oder kWh).",
       "battery_limit_invalid": "Die Entität für den minimalen oder maximalen Ladestand wurde nicht gefunden oder liefert keinen Wert in %.",
       "ac_limit_invalid": "Die Entität für die AC-Ausgangsleistung wurde nicht gefunden oder liefert keine Leistung (z. B. W oder kW).",
-      "battery_release_incomplete": "Für die Entladefreigabe werden sowohl die Entität als auch der Ladestand benötigt.",
+      "battery_release_incomplete": "Für die Entladefreigabe wird der Ladestand benötigt und dazu entweder die Entität oder die Sensoren für Batterie-Ladung und -Entladung.",
       "battery_release_invalid": "Die Entität für die Entladefreigabe wurde nicht gefunden."
     }
   },

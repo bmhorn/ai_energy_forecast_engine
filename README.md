@@ -131,7 +131,7 @@ braucht den PV-Sensor und einen Verbrauch (Sensor oder Netzbilanz).
 | Wirkungsgrad | Optional: Wirkungsgrad für Laden und Entladen zusammen, Standard 90 %. |
 | AC-Ausgangsleistung (fest / Entität) | Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. PV-Leistung darüber lädt trotzdem den Akku. |
 | Entladefreigabe | Optional: Entität (`binary_sensor`, `switch` oder `input_boolean`), die an ist, solange die Regelung das Entladen erlaubt. |
-| Entladefreigabe ab Ladestand | Ladestand in %, ab dem die Regelung das Entladen freigibt. Nur zusammen mit der Entität. |
+| Entladefreigabe über Ladestand | Optional: Ladestand in %, über dem die Regelung das Entladen freigibt (40 = Freigabe ab 41 %). Braucht die Entität oder die Sensoren für Batterie-Ladung und -Entladung. |
 
 **Kapazität und Wirkungsgrad** sind Startwerte. Sind in der
 [Netzbilanz](#verbrauch-aus-der-netzbilanz) Sensoren für Batterie-Ladung und
@@ -161,9 +161,10 @@ das selbst: Hat der Akku nach dem Leerwerden mehrfach trotz Strombedarf nicht
 entladen, lernt sie den Ladestand, ab dem er es wieder tut. Ob er gerade
 freigegeben ist, leitet sie stündlich aus Ladestand und Entladung ab. Die
 Felder *Entladefreigabe* brauchst du dann nicht; sind sie ausgefüllt, haben sie
-Vorrang. Bei der
+Vorrang. Du kannst auch nur den Ladestand eintragen, und zwar denselben Wert wie
+in der Regelung. Bei der
 [Solakon ONE Nulleinspeisung](https://github.com/D4nte85/Solakon-One-Nulleinspeisung-integration)
-ist der passende Sensor dafür *Zyklus aktiv*.
+ist die passende Entität der Sensor *Zyklus aktiv*.
 
 Der Akkustand wird simuliert: Stunde für Stunde lädt der
 PV-Überschuss ihn auf, der Fehlbetrag entlädt ihn, jeweils innerhalb von

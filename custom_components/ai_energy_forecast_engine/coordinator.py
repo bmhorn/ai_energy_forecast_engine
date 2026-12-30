@@ -467,19 +467,30 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
         min_soc, max_soc = limits
         return (min_soc, max_soc) if min_soc < max_soc else (0.0, 100.0)
 
+    def _release_soc(self) -> float | None:
+        """Return the state of charge (%) that releases the discharge.
+
+        Controllers release above the configured value, and the state of charge
+        is reported in whole percent: above 40 % means from 41 % on. The learned
+        value is the state of charge at which the release was observed.
+        """
+        if configured := self.config.get(CONF_BATTERY_RELEASE_SOC):
+            return min(float(configured) + 1, 100.0)
+        return (self.stored.get("battery") or {}).get("release_soc")
+
     def battery_release(self) -> tuple[float | None, bool]:
         """Return the threshold of the discharge release and the current state.
 
-        A configured entity knows best; without a valid state, the values
-        learned from the measurements apply.
+        A configured entity knows the state best; without a valid one, it is
+        derived from the measurements.
         """
+        threshold = self._release_soc()
         if entity_id := self.config.get(CONF_BATTERY_RELEASE_ENTITY):
             state = self.hass.states.get(entity_id)
             if state is not None and state.state in (STATE_ON, STATE_OFF):
-                threshold = float(self.config[CONF_BATTERY_RELEASE_SOC])
                 return threshold, state.state == STATE_ON
-        if learned := (self.stored.get("battery") or {}).get("release_soc"):
-            return learned, self._battery_released
+        if threshold and self.battery_meters:
+            return threshold, self._battery_released
         # The usual discharge on demand.
         return None, True
 
@@ -947,7 +958,7 @@ class ForecastCoordinator(DataUpdateCoordinator[ForecastData]):
 
     async def _async_update_release(self, now: datetime) -> None:
         """Derive from the last days whether the discharge is released."""
-        release_soc = (self.stored.get("battery") or {}).get("release_soc")
+        release_soc = self._release_soc()
         if not release_soc or not (meters := self.battery_meters):
             return
         soc_entity, _, discharge = meters

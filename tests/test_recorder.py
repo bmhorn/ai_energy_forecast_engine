@@ -14,6 +14,7 @@ from custom_components.ai_energy_forecast_engine.const import (
     CONF_BATTERY_CHARGE_ENTITY,
     CONF_BATTERY_DISCHARGE_ENTITY,
     CONF_BATTERY_MIN_SOC_ENTITY,
+    CONF_BATTERY_RELEASE_SOC,
     CONF_BATTERY_SOC_ENTITY,
     CONF_CONSUMPTION_ENTITY,
     CONF_PV_ENTITY,
@@ -222,3 +223,10 @@ async def test_battery_is_learned_from_statistics(hass: HomeAssistant) -> None:
     for hour, released in ((10, True), (23, False)):
         await coordinator._async_update_release(end - timedelta(hours=24 - hour))
         assert coordinator.battery_release() == (60, released), hour
+    # A configured threshold needs no entity and takes precedence: above 64 %.
+    data[CONF_BATTERY_RELEASE_SOC] = 64
+    coordinator = _coordinator(hass, data)
+    coordinator.stored["battery"] = learned | {"release_soc": 60}
+    for hour, released in ((10, True), (23, False)):
+        await coordinator._async_update_release(end - timedelta(hours=24 - hour))
+        assert coordinator.battery_release() == (65, released), hour
