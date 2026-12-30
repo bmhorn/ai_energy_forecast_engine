@@ -1,6 +1,5 @@
 # AI Energy Forecast Engine
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
 [![Validate](https://github.com/bmhorn/ai_energy_forecast_engine/actions/workflows/validate.yaml/badge.svg)](https://github.com/bmhorn/ai_energy_forecast_engine/actions/workflows/validate.yaml)
 [![Release](https://img.shields.io/github/v/release/bmhorn/ai_energy_forecast_engine)](https://github.com/bmhorn/ai_energy_forecast_engine/releases)
 
@@ -25,9 +24,11 @@ Neigung oder Modulleistung.
 - **Verbrauch aus der Netzbilanz:** Wer nur einen Zähler am Netzanschluss
   hat, etwa einen Shelly Pro 3EM, bekommt den Hausverbrauch aus Netzbezug,
   Einspeisung, PV und optional Batterie berechnet.
-- **Akku-Prognose:** Aus PV- und Verbrauchsprognose wird der Akkustand für
-  heute und morgen simuliert, mit Zeitpunkt „voll“ bzw. „leer“ und dem
-  erwarteten Netzbezug.
+- **Wahrscheinliche Spanne:** Zur PV-Prognose siehst du, wie weit der Ertrag
+  je nach Wetter darüber oder darunter liegen kann.
+- **Akku-Prognose:** zeigt, wie sich der Akkustand heute und morgen
+  entwickelt, wann der Akku voll oder leer ist und wie viel Strom du morgen
+  aus dem Netz brauchst. Kapazität und Verluste lernt sie aus den Messwerten.
 - **Wetter von Open-Meteo** (kostenlos, ohne Konto) oder von einer
   vorhandenen Wetter-Entität.
 - **Energie-Dashboard:** Die PV-Prognose lässt sich dort direkt als
@@ -56,7 +57,21 @@ Neigung oder Modulleistung.
 
 ## Installation
 
-### Über HACS (empfohlen)
+### Ab Home Assistant 2026.11: Marketplace (empfohlen)
+
+1. *Einstellungen → Marketplace* öffnen und oben rechts das Hinzufügen per
+   Link wählen (englisch *Add from link*).
+2. `https://github.com/bmhorn/ai_energy_forecast_engine` eintragen und
+   hinzufügen. Beim ersten Mal fragt Home Assistant nach einer Verbindung mit
+   deinem GitHub-Konto. Sie ist für alle Projekte nötig, die nicht im Katalog
+   stehen.
+3. **AI Energy Forecast Engine** in der Liste auswählen und installieren.
+4. Home Assistant neu starten.
+
+Hattest du die Integration schon über HACS installiert, übernimmt Home
+Assistant sie beim Update auf 2026.11 automatisch.
+
+### Home Assistant 2026.10: HACS
 
 [![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bmhorn&repository=ai_energy_forecast_engine&category=integration)
 
@@ -127,52 +142,49 @@ braucht den PV-Sensor und einen Verbrauch (Sensor oder Netzbilanz).
 | Kapazität (fest) | Nutzbare Kapazität in kWh, falls es keine Entität gibt oder sie keinen gültigen Wert hat. Eine der beiden Kapazitäten ist Pflicht. |
 | Minimaler Ladestand | Optional: Entität mit der Entladegrenze bzw. Reserve in %. Ohne Angabe 0 %. |
 | Maximaler Ladestand | Optional: Entität mit der Ladegrenze in %. Ohne Angabe 100 %. |
-| Maximale Lade-/Entladeleistung | Optional: in W. Ohne Angabe unbegrenzt. |
+| Maximale Lade-/Entladeleistung | Optional: höchste Leistung in W, mit der der Speicher lädt und entlädt. Ohne Angabe unbegrenzt. |
 | Wirkungsgrad | Optional: Wirkungsgrad für Laden und Entladen zusammen, Standard 90 %. |
 | AC-Ausgangsleistung (fest / Entität) | Optional, für Hybridwechselrichter: höchste Leistung, die PV und Akku zusammen ins Hausnetz abgeben. PV-Leistung darüber lädt trotzdem den Akku. |
-| Entladefreigabe | Optional: Entität (`binary_sensor`, `switch` oder `input_boolean`), die an ist, solange die Regelung das Entladen erlaubt. |
-| Entladefreigabe über Ladestand | Optional: Ladestand in %, über dem die Regelung das Entladen freigibt (40 = Freigabe ab 41 %). Braucht die Entität oder die Sensoren für Batterie-Ladung und -Entladung. |
+| Entladefreigabe | Optional, meist nicht nötig: Entität, die an ist, solange die Regelung das Entladen erlaubt. Siehe [Entladefreigabe](#entladefreigabe). |
+| Entladefreigabe über Ladestand | Optional, meist nicht nötig: Ladestand in %, über dem die Regelung das Entladen freigibt. Siehe [Entladefreigabe](#entladefreigabe). |
 
-**Kapazität und Wirkungsgrad** sind Startwerte. Sind in der
-[Netzbilanz](#verbrauch-aus-der-netzbilanz) Sensoren für Batterie-Ladung und
--Entladung eingetragen und hat der Akkustand eine Langzeitstatistik, lernt die
-Integration beide Werte täglich aus den Messdaten. Weicht die gelernte
-Kapazität um mehr als die Hälfte von der eingetragenen ab, gelten weiter die
-Startwerte.
+Die Prognose geht vom aktuellen Akkustand aus und wird alle 5 Minuten neu
+berechnet: PV-Überschuss lädt den Akku, fehlender Strom entlädt ihn. Lädt dein
+Speicher zusätzlich aus dem Netz (etwa bei dynamischem Stromtarif) oder hast du
+Großverbraucher aus der Verbrauchsprognose herausgerechnet, weicht die
+Prognose entsprechend ab.
 
-Aus denselben Daten lernt die Integration weitere Werte:
+#### Was die Integration selbst lernt
 
-- **Verlust im Stillstand:** Selbstentladung und Eigenverbrauch der Elektronik,
-  solange der Akku weder lädt noch entlädt.
-- **Direktverbrauch:** welcher Teil des PV-Stroms wirklich sofort im Haus
-  verbraucht wird. Das ist weniger, als Stundenwerte vermuten lassen, weil
-  Wolken und Geräte innerhalb der Stunde wechseln. Der Rest lädt den Akku.
-- **Entladefreigabe:** ab welchem Ladestand eine Regelung das Entladen erlaubt.
+Trage in der [Netzbilanz](#verbrauch-aus-der-netzbilanz) auch die Sensoren für
+Batterie-Ladung und -Entladung ein. Nach einigen Lade- und Entladevorgängen
+passt sich die Akku-Prognose dann deinem Speicher an. Der Akkustand-Sensor
+braucht dafür eine Langzeitstatistik. Gelernt werden:
 
-Die gelernten Werte stehen in der Diagnosedatei unter `learned_battery`.
+- **Kapazität und Wirkungsgrad.** Deine Angaben sind nur Startwerte. Weicht die
+  gelernte Kapazität um mehr als die Hälfte davon ab, gelten weiter die
+  Startwerte. Prüfe dann, ob die Sensoren stimmen.
+- **Verlust im Stillstand:** was der Akku verliert, während er weder lädt noch
+  entlädt.
+- **Direktverbrauch:** wie viel PV-Strom wirklich sofort im Haus verbraucht
+  wird und wie viel den Umweg über den Akku nimmt.
+- **Entladefreigabe:** ab welchem Ladestand deine Regelung das Entladen
+  erlaubt.
 
-**Entladefreigabe:** Manche Regelungen zur Nulleinspeisung entladen den Akku
-in Zyklen: Er wird erst ab einem bestimmten Ladestand freigegeben und danach
-bis zum minimalen Ladestand entladen. Ohne Freigabe nimmt die Simulation
-an, dass der Akku jederzeit entladen wird.
+#### Entladefreigabe
 
-Mit den Sensoren für Batterie-Ladung und -Entladung erkennt die Integration
-das selbst: Hat der Akku nach dem Leerwerden mehrfach trotz Strombedarf nicht
-entladen, lernt sie den Ladestand, ab dem er es wieder tut. Ob er gerade
-freigegeben ist, leitet sie stündlich aus Ladestand und Entladung ab. Die
-Felder *Entladefreigabe* brauchst du dann nicht; sind sie ausgefüllt, haben sie
-Vorrang. Du kannst auch nur den Ladestand eintragen, und zwar denselben Wert wie
-in der Regelung. Bei der
-[Solakon ONE Nulleinspeisung](https://github.com/D4nte85/Solakon-One-Nulleinspeisung-integration)
-ist die passende Entität der Sensor *Zyklus aktiv*.
+Manche Regelungen zur Nulleinspeisung geben den Akku erst ab einem bestimmten
+Ladestand frei und entladen ihn dann bis zum minimalen Ladestand. Mit den
+Sensoren für Batterie-Ladung und -Entladung erkennt die Integration das nach
+mindestens fünf solchen Zyklen von selbst. Du musst dann nichts eintragen.
 
-Der Akkustand wird simuliert: Stunde für Stunde lädt der
-PV-Überschuss ihn auf, der Fehlbetrag entlädt ihn, jeweils innerhalb von
-minimalem und maximalem Ladestand. Startwert ist der aktuelle Akkustand, die
-Simulation läuft alle 5 Minuten neu. Angenommen wird der übliche
-Eigenverbrauchsbetrieb. Lädt dein Speicher zusätzlich aus dem Netz (etwa bei
-dynamischem Stromtarif) oder sind Großverbraucher aus der
-Verbrauchsprognose herausgerechnet, weicht die Prognose entsprechend ab.
+Soll die Grenze sofort und fest gelten, trage bei *Entladefreigabe über
+Ladestand* denselben Wert ein wie in deiner Regelung. 40 bedeutet: Der Akku
+wird freigegeben, sobald er 41 % erreicht.
+
+Ohne Sensoren für Batterie-Ladung und -Entladung braucht die Integration beide
+Felder: den Ladestand und eine Entität (`binary_sensor`, `switch` oder
+`input_boolean`), die an ist, solange der Akku entladen werden darf.
 
 ### Erweiterte Einstellungen
 
@@ -185,10 +197,9 @@ Im Abschnitt **Erweitert** stehen diese optionalen Felder:
 | Großverbraucher | Energiesensoren von Verbrauchern wie Wallbox oder Wärmepumpe. Sie werden vom Verbrauch abgezogen, die Prognose gilt dann für den übrigen Haushalt. |
 | Arbeitstag-Sensor | Ein Sensor der [Workday-Integration](https://www.home-assistant.io/integrations/workday/). Feiertage gelten dann wie Wochenenden. |
 
-Stunden, in denen die PV-Anlage an ihrer Grenze lief, lernt das Modell
-nicht. Die Prognose wird auf die Grenze gekappt. Beim Lernen nimmt die
-Integration für jede Stunde die Grenze, die damals galt, für die Prognose den
-aktuellen Wert.
+Die Prognose geht nie über die PV-Leistungsgrenze hinaus. Stunden, in denen
+die Anlage gedrosselt war, verfälschen das Lernen nicht, weil die Integration
+sie auslässt.
 
 Liegt die gemessene PV-Leistung regelmäßig über der Grenze, begrenzt sie die
 PV-Anlage offenbar nicht und wird ignoriert. Kommt sie aus einer Entität, zeigt
@@ -196,8 +207,8 @@ Home Assistant dazu einen Reparaturhinweis. Häufigste Ursache ist die
 AC-Ausgangsleistung eines Hybridwechselrichters. Sie gehört in den Abschnitt
 [Akku-Prognose](#akku-prognose).
 
-Alle Einstellungen lassen sich später unter **Konfigurieren** ändern. Danach
-trainiert die Integration sofort neu.
+Alle Einstellungen lassen sich später unter **Konfigurieren** ändern. Die
+Prognose wird danach sofort neu berechnet.
 
 ## Sensoren
 
@@ -213,59 +224,11 @@ Für PV und Verbrauch gibt es jeweils diese Sensoren:
 | Prognosefehler gestern | Wh | Mittlere Abweichung pro Stunde zwischen Prognose und Messung für gestern (Diagnose). |
 | Prognosefehler gestern (Prozent) | % | Summe der stündlichen Abweichungen im Verhältnis zur gemessenen Energie (Diagnose). |
 | Abweichung Tagessumme gestern | % | Um wie viel die Prognose für den ganzen Tag zu hoch (+) oder zu niedrig (−) war (Diagnose). |
-| Vorteil gegenüber Baseline | % | Um wie viel der stündliche Fehler kleiner ist als bei einer Prognose aus reinen Durchschnittswerten, über die letzten bis zu 31 Tage. Negative Werte bedeuten, dass die Baseline besser war (Diagnose). |
+| Vorteil gegenüber Baseline | % | Um wie viel besser die Prognose war als ein einfacher Durchschnitt der letzten Tage (die Baseline), gemessen über bis zu 31 Tage. Bei negativen Werten war der Durchschnitt besser (Diagnose). |
 
-Die Sensoren *Prognose heute* und *Prognose morgen* liefern die Stundenwerte
-im Attribut `forecast`. *Prognose heute* enthält zusätzlich im Attribut
-`actual` die gemessenen Werte der bereits abgeschlossenen Stunden von heute,
-berechnet wie die Lerndaten (also mit Netzbilanz und ohne Großverbraucher).
-Home Assistant erstellt die Stundenstatistik einige Minuten nach jeder vollen
-Stunde, daher kann die letzte Stunde bis zur nächsten Aktualisierung fehlen.
-Beide Attribute werden nicht in der Datenbank gespeichert:
-
-```yaml
-forecast:
-  - start: "2026-12-17T10:00:00+01:00"
-    energy_wh: 412.5
-  - start: "2026-12-17T11:00:00+01:00"
-    energy_wh: 598.0
-actual:
-  - start: "2026-12-17T10:00:00+01:00"
-    energy_wh: 388.0
-model: ridge
-```
-
-Das Attribut `model` zeigt, welches Modell gerade aktiv ist: `profile` für die
-Baseline, `ridge` für die Regression, `radiation` für das Strahlungsmodell
-(siehe [Funktionsweise](#funktionsweise)). *PV Prognose heute* zeigt im Attribut
-`intraday_factor`, mit welchem Faktor der Rest des Tages anhand der heutigen
-Messwerte korrigiert wurde.
-
-*PV Prognose heute* und *PV Prognose morgen* zeigen zusätzlich, wie unsicher
-die Prognose ist: `low_kwh` und `high_kwh` geben die Spanne für den ganzen Tag
-an, `low_wh` und `high_wh` in `forecast` die für jede Stunde. Etwa 3 von 4
-Tagen liegen darin, die übrigen darüber oder darunter. Die Spanne
-stammt aus den Fehlern des aktiven Modells in den letzten vier Wochen. Sie
-braucht Strahlungsdaten von Open-Meteo und etwa vier Wochen Messwerte, vorher
-fehlen die Attribute. Die Stundenspannen ergeben zusammengezählt nicht die
-Tagesspanne, weil sich die Fehler einzelner Stunden teilweise ausgleichen.
-Für heute steht der bereits gemessene Teil fest, daher wird die Spanne im
-Lauf des Tages kleiner.
-
-*Prognosefehler gestern* liefert im Attribut `history` die Auswertung der
-Vortagesprognosen der letzten 31 Tage, ältester Tag zuerst. Auch dieses
-Attribut wird nicht in der Datenbank gespeichert. Tage ohne vollständige
-Messwerte fehlen darin:
-
-```yaml
-history:
-  - date: "2026-12-15"
-    mae_wh: 112.4
-    wape_percent: 14.2
-    forecast_kwh: 9.8
-    actual_kwh: 10.4
-    deviation_percent: -5.8
-```
+An Tagen mit wenig Sonne sind hohe Prozentwerte beim Prognosefehler normal:
+Werden 2 kWh erwartet und nur 0,5 kWh erzeugt, sind das schon 300 %.
+Aussagekräftiger ist dann der Fehler in Wh.
 
 ### Akku-Sensoren
 
@@ -279,24 +242,6 @@ Mit eingerichteter Akku-Prognose kommen diese Sensoren hinzu:
 | Akku leer um | Zeitpunkt | Wann der Akku voraussichtlich den minimalen Ladestand erreicht, sonst unbekannt. |
 | Netzbezug Prognose morgen | kWh | Erwarteter Strombezug aus dem Netz morgen, nach Abzug dessen, was der Akku liefert. |
 | Einspeisung Prognose morgen | kWh | Erwartete Einspeisung morgen, nach dem Laden des Akkus. |
-
-*Akkustand Prognose nächste Stunde* enthält im Attribut `forecast` die
-Simulation pro Stunde (Akkustand am Ende der Stunde, Laden, Entladen,
-Netzbezug, Einspeisung) und im Attribut `actual` den gemessenen Akkustand am
-Ende der bereits vergangenen Stunden von heute:
-
-```yaml
-forecast:
-  - start: "2026-12-18T12:00:00+01:00"
-    soc: 64.5
-    charge_wh: 310.0
-    discharge_wh: 0.0
-    grid_import_wh: 0.0
-    grid_export_wh: 0.0
-actual:
-  - start: "2026-12-18T11:00:00+01:00"
-    soc: 61.0
-```
 
 ### Dashboard-Karte
 
@@ -319,17 +264,16 @@ Die Karte zeigt:
   Verbrauch zusammen steht jede Größe in einer eigenen Zeile.
 - **Stundenwerte:** die Prognose als Linie, die gemessenen Stunden von heute
   als halbtransparente Balken. PV ist orange, Verbrauch blau. So ist auf
-  einen Blick zu sehen, wann die PV-Anlage den Verbrauch deckt. Die helle
-  Fläche zeigt die wahrscheinliche Spanne der PV-Prognose; für den ganzen
-  Tag steht sie unter den Kennzahlen für heute und morgen. Beim
+  einen Blick zu sehen, wann die PV-Anlage den Verbrauch deckt. Beim
   Darüberfahren erscheinen die genauen Werte.
+- **Spanne der PV-Prognose:** als helle Fläche im Diagramm und für den ganzen
+  Tag unter den Kennzahlen. Etwa 3 von 4 Tagen liegen darin. Sie erscheint,
+  sobald etwa vier Wochen Messwerte vorliegen, und braucht Open-Meteo.
 - **Akku** (optional): erwarteter Akkustand nach der nächsten Stunde und
   um Mitternacht, wann der Akku voll bzw. leer ist und, wenn morgen
-  angezeigt wird, Netzbezug und Einspeisung für morgen. Darunter der
-  Akkustand in % über dieselben Stunden wie das Energiediagramm: die
-  Simulation als Linie, die gemessenen Werte von heute als Balken. Der
-  Akkustand hat ein eigenes Diagramm, weil er in % gemessen wird und nicht
-  in kWh.
+  angezeigt wird, Netzbezug und Einspeisung für morgen. Ein eigenes Diagramm
+  zeigt den Akkustand in %: die Prognose als Linie, die gemessenen Werte von
+  heute als Balken.
 - **Genauigkeit:** den Fehler der Vortagesprognose für jeden Tag (siehe
   *Prognosefehler gestern (Prozent)*) und den Mittelwert über den Zeitraum.
 - **Modell und Training:** das aktive Modell und den Zeitpunkt des letzten
@@ -344,17 +288,55 @@ Die Karte zeigt:
 | `title` | *PV-Prognose*, *Verbrauchsprognose* bzw. *Energieprognose* | Eigener Titel. |
 | `days` | `30` | Tage im Genauigkeitsdiagramm (7 bis 31). |
 
-Die Karte findet ihre Sensoren selbst, auch wenn du die Entitäten umbenannt
-hast. Nach einem Update der Integration lädt der Browser die neue Version
-automatisch. Zeigt er trotzdem die alte Karte, hilft ein Neuladen der Seite
-ohne Cache.
+Die Karte füllt die ganze Breite ihres Abschnitts. Schmaler machst du sie im
+Karteneditor unter *Layout*. Ihre Sensoren findet sie selbst, auch wenn du die
+Entitäten umbenannt hast. Nach einem Update der Integration lädt der Browser
+die neue Version automatisch. Zeigt er trotzdem die alte Karte, hilft ein
+Neuladen der Seite ohne Cache.
 
 ### Energie-Dashboard
 
 Unter *Einstellungen → Dashboards → Energie* bei der Solarproduktion
 **Prognose** wählen und diesen Eintrag der Integration aktivieren.
 
-### Beispiel: sonnigste Stunde von morgen
+### Stundenwerte für eigene Karten und Automationen
+
+Diesen Abschnitt brauchst du nur, wenn du die Prognose in Vorlagen
+weiterverwenden willst. Die Stundenwerte stehen in Attributen der Sensoren:
+
+| Sensor | Attribut | Inhalt |
+| --- | --- | --- |
+| Prognose heute / morgen | `forecast` | Prognose je Stunde in Wh, bei PV mit Spanne (`low_wh`, `high_wh`). |
+| Prognose heute | `actual` | Gemessene Energie der abgeschlossenen Stunden von heute. |
+| PV Prognose heute / morgen | `low_kwh`, `high_kwh` | Wahrscheinliche Spanne für den ganzen Tag. |
+| PV Prognose heute | `intraday_factor` | Faktor, mit dem der Rest des Tages an die heutigen Messwerte angepasst wurde. |
+| Prognose heute / morgen | `model` | Aktives Modell, siehe [Funktionsweise](#funktionsweise): `profile` (Durchschnitt), `ridge` (Regression) oder `radiation` (Strahlungsmodell). |
+| Prognosefehler gestern | `history` | Auswertung der letzten bis zu 31 Tage. |
+| Akkustand Prognose nächste Stunde | `forecast` | Akkustand am Ende jeder Stunde, dazu Laden, Entladen, Netzbezug und Einspeisung. |
+| Akkustand Prognose nächste Stunde | `actual` | Gemessener Akkustand am Ende der vergangenen Stunden von heute. |
+
+So sieht *PV Prognose heute* aus:
+
+```yaml
+forecast:
+  - start: "2026-12-17T10:00:00+01:00"
+    energy_wh: 412.5
+    low_wh: 146.7
+    high_wh: 813.5
+actual:
+  - start: "2026-12-17T10:00:00+01:00"
+    energy_wh: 388.0
+low_kwh: 1.3
+high_kwh: 5.3
+model: radiation
+```
+
+Die Stundenspannen ergeben zusammengezählt nicht die Tagesspanne, weil sich
+die Fehler einzelner Stunden teilweise ausgleichen. Die letzte gemessene Stunde
+erscheint manchmal erst mit der nächsten stündlichen Aktualisierung. Die
+Stundenwerte und `history` speichert Home Assistant nicht in der Datenbank.
+
+**Beispiel: sonnigste Stunde von morgen.**
 
 Dieses Template findet die Stunde mit dem höchsten erwarteten PV-Ertrag
 morgen, etwa um dann ein Gerät laufen zu lassen. Die Entitäts-ID musst du
@@ -374,40 +356,30 @@ an deine Installation anpassen:
 
 ## Funktionsweise
 
-1. **Daten:** Die Integration liest die stündliche Energie der letzten
-   60 Tage aus den Langzeitstatistiken von Home Assistant. Dazu kommen
-   Bewölkung, Temperatur und (nur mit Open-Meteo) Sonnenstrahlung. Diese
-   Daten stammen von Open-Meteo, aus einem eigenen
-   Wetterprotokoll der Integration oder aus dem Verlauf der Wetter-Entität.
-2. **Modelle:**
-   - *Baseline:* der Mittelwert gleicher Stunden aus den letzten Tagen, beim
-     Verbrauch getrennt nach Arbeitstag und freiem Tag.
-   - *Regression:* Für PV werden Sonnenstand, Bewölkung und Temperatur
-     ausgewertet. Für den Verbrauch zählen Uhrzeit, Tagtyp sowie Heiz- und
-     Kühlbedarf anhand der Temperatur.
-   - *Strahlungsmodell* (nur PV, nur mit Open-Meteo): lernt aus direkter und
-     diffuser Sonnenstrahlung, wobei jüngere Tage stärker zählen. In Europa
-     kommt die Strahlung aus dem Wettermodell ICON-EU.
-3. **Modellwahl:** Ab 14 Tagen Historie treten beide Modelle gegeneinander an.
-   Gewertet wird, welches die jeweils letzten 7 Tage besser getroffen hätte.
-   Nur wenn die Regression gewinnt, wird sie verwendet. Vorher gilt die
-   Baseline. Das Strahlungsmodell wird verwendet, wenn es die letzten bis zu
-   vier Wochen besser getroffen hätte. Sobald die echten Vortagesprognosen von
-   mindestens 14 Tagen ausgewertet sind, entscheidet stattdessen, welches
-   Modell dort im Schnitt besser war. Beide Vergleiche enthält die
-   Diagnosedatei.
-4. **Aktualisierung:** Die Prognose wird stündlich erneuert, das Training
-   läuft einmal täglich im Hintergrund. Bei PV passt die Integration den Rest
-   des Tages an die bisherigen Messwerte an: War der Vormittag trüber als
-   vorhergesagt, sinkt auch die Prognose für den Nachmittag.
-5. **Erfolgskontrolle:** Die am Vortag erstellte Prognose wird am nächsten Tag
-   mit den Messwerten verglichen. Die Integration hebt die Vortagesprognosen
-   31 Tage lang auf. Deshalb ist der Verlauf auch nach einem Update sofort
-   gefüllt.
+1. **Lernen:** Einmal täglich wertet die Integration die Messwerte der letzten
+   60 Tage zusammen mit dem Wetter dieser Zeit aus. So lernt sie, wie viel
+   deine Anlage bei welchem Sonnenstand und Wetter liefert und wann im Haus
+   wie viel Strom gebraucht wird.
+2. **Vorhersagen:** Jede Stunde berechnet sie die Prognose mit der neuesten
+   Wettervorhersage. Die Sonnenstrahlung kommt in Europa aus dem Modell ICON-EU
+   des Deutschen Wetterdienstes, abgerufen über Open-Meteo.
+3. **Anpassen:** War der Vormittag trüber als vorhergesagt, sinkt auch die
+   PV-Prognose für den Nachmittag, und umgekehrt.
+4. **Prüfen:** Die Prognose vom Vortag wird mit den Messwerten verglichen. Das
+   Ergebnis zeigen die Diagnosesensoren und die Karte.
 
-Details zum Training (Modelltyp, Trainings- und Validierungsfehler) liefert
-*Diagnose herunterladen* auf der Seite der Integration. Standort und Rohdaten
-sind darin nicht enthalten.
+Die Genauigkeit wächst mit der Messhistorie. Dabei verwendet die Integration
+jeweils das Modell, das zuletzt besser getroffen hat:
+
+| Messhistorie | Was die Prognose nutzt |
+| --- | --- |
+| ab 1 Stunde | *Baseline:* Durchschnitt gleicher Stunden, beim Verbrauch getrennt nach Arbeitstag und freiem Tag. |
+| ab 2 Wochen | *Regression*, wenn sie besser ist: PV nach Sonnenstand, Bewölkung und Temperatur, Verbrauch nach Uhrzeit, Tagtyp und Temperatur. |
+| ab 4 Wochen | *Strahlungsmodell* (nur PV, nur mit Open-Meteo), wenn es besser ist: rechnet mit der vorhergesagten Sonnenstrahlung. Außerdem erscheint die Spanne der PV-Prognose. |
+
+Schon vorhandene Messwerte in Home Assistant zählen mit. Läuft dein
+Energiesensor seit Monaten, startet die Integration gleich mit der letzten
+Stufe.
 
 ## Fehlerbehebung
 
@@ -418,11 +390,20 @@ unter *Einstellungen → System → Reparaturen* einen Hinweis. Prüfe dann, ob 
 Sensor `state_class: total_increasing` oder `total` hat und vom Recorder
 aufgezeichnet wird.
 
-**Die Prognose ist ungenau.**
-In den ersten zwei Wochen gilt nur die Baseline. Mit Open-Meteo lernt das
-Modell schneller, weil die Wetterhistorie sofort vollständig ist. Mit
-Großverbrauchern und Arbeitstag-Sensor wird es meist
-genauer.
+**Die PV-Prognose liegt an einzelnen Tagen weit daneben.**
+Meist war dann die Wettervorhersage falsch, vor allem bei Nebel und
+Hochnebel im Winter. Die Spanne zeigt, mit welchen Abweichungen du rechnen
+solltest.
+
+**Die Prognose ist dauerhaft ungenau.**
+In den ersten zwei Wochen mit Messwerten rechnet die Integration nur mit
+Durchschnittswerten. Danach helfen Open-Meteo für die PV-Prognose und für den
+Verbrauch der Arbeitstag-Sensor und das Herausrechnen von Großverbrauchern.
+
+**Die Akku-Prognose passt nicht.**
+Prüfe, ob in der Netzbilanz die Sensoren für Batterie-Ladung und -Entladung
+eingetragen sind. Was die Integration gelernt hat, steht in der Diagnosedatei
+unter `learned_battery`.
 
 **Open-Meteo ist nicht erreichbar.**
 Ist eine Wetter-Entität eingetragen, springt sie automatisch ein. Im Log
@@ -430,7 +411,8 @@ steht dazu eine Warnung.
 
 Fehler und Vorschläge bitte als
 [Issue](https://github.com/bmhorn/ai_energy_forecast_engine/issues) melden.
-Eine Diagnosedatei im Anhang hilft bei der Analyse.
+Hänge am besten die Diagnosedatei an (*Diagnose herunterladen* auf der Seite der
+Integration). Standort und Rohdaten sind darin nicht enthalten.
 
 ## Datenschutz
 
